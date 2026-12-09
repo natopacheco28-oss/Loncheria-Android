@@ -1,0 +1,12 @@
+<resources>
+    <color name="ic_launcher_background">#E8590C</color>
+    <color name="cream">#FFF8EF</color>
+    <color name="orange">#E8590C</color>
+    <color name="green">#2F9E44</color>
+    <color name="red">#E03131</color>
+    <color name="blue">#1C7ED6</color>
+    <color name="brown">#3B2A20</color>
+    <color name="white">#FFFFFF</color>
+    <color name="border">#EAD9CA</color>
+    <color name="muted">#7A6A5D</color>
+</resources>
