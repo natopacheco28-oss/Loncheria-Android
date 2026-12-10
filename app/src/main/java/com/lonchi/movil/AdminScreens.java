@@ -1549,7 +1549,7 @@ public final class AdminScreens {
                     if (!Master.authorized(a.db, key)) {
                         throw new IllegalArgumentException("La clave maestra no es correcta.");
                     }
-                    a.promptText("Usuario predeterminado", "Nuevo usuario (mínimo 3 caracteres)",
+                    a.promptText("Usuario predeterminado", "Nuevo usuario; deja vacío para restaurar el de fábrica",
                             Master.customUser(a.db), value -> {
                                 if (value == null || value.trim().isEmpty()) {
                                     Master.setUsername(a.db, "");

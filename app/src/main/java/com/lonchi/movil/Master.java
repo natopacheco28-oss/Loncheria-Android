@@ -78,13 +78,14 @@ public final class Master {
         return checkPin(pin);
     }
 
-    /** Cambia el usuario del software. Con «nato» vuelve al usuario de fábrica. */
+    /** Cambia el usuario del software. Vacío o «nato» restaura el usuario de fábrica. */
     public static void setUsername(LonchiDb db, String username) {
-        String clean = Auth.validateUsername(cleanUsername(username));
-        if (DEFAULT_USER.equals(clean)) {
+        String clean = cleanUsername(username);
+        if (clean.isEmpty() || DEFAULT_USER.equals(clean)) {
             db.setSetting("master_user", "");
             return;
         }
+        clean = Auth.validateUsername(clean);
         if (db.countStaffWithUsername(clean) > 0) {
             throw new IllegalArgumentException("Ese usuario ya lo usa un empleado. Elige otro.");
         }
