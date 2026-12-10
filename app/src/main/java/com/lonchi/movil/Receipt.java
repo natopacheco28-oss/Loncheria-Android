@@ -29,6 +29,9 @@ public final class Receipt {
             long line = item.i("qty") * item.l("unit_price_cents");
             String head = item.i("qty") + " x " + item.s("name");
             out.append(pair(head, Money.fmt(line), width)).append('\n');
+            for (LonchiDb.Row option : db.itemOptions(item.l("id"))) {
+                out.append("   ").append(optionLine(option)).append('\n');
+            }
             if (!item.s("notes").isEmpty()) out.append("   ").append(wrap(item.s("notes"), width - 3)).append('\n');
         }
         out.append(repeat('-', width)).append('\n');
@@ -45,6 +48,13 @@ public final class Receipt {
             change += payment.l("change_cents");
         }
         out.append("Pago: ").append(String.join(", ", methods)).append('\n');
+        for (LonchiDb.Row payment : db.orderPayments(orderId)) {
+            String reference = payment.s("reference").trim();
+            if (!reference.isEmpty()) {
+                out.append("Folio ").append(Models.label(Models.PAYMENT_METHODS, payment.s("method")))
+                        .append(": ").append(reference).append('\n');
+            }
+        }
         if (received > 0) out.append(pair("Recibido", Money.fmt(received), width)).append('\n');
         if (change > 0) out.append(pair("Cambio", Money.fmt(change), width)).append('\n');
         out.append(repeat('-', width)).append('\n');
@@ -67,8 +77,10 @@ public final class Receipt {
         if (!order.s("customer_name").isEmpty()) out.append("Cliente: ").append(order.s("customer_name")).append('\n');
         out.append(repeat('-', width)).append('\n');
         for (LonchiDb.Row item : db.orderItems(orderId)) {
-            if (!"pendiente".equals(item.s("kitchen_status")) && !"preparando".equals(item.s("kitchen_status"))) continue;
             out.append(item.i("qty")).append(" x ").append(wrap(item.s("name"), width - 4)).append('\n');
+            for (LonchiDb.Row option : db.itemOptions(item.l("id"))) {
+                out.append("   · ").append(wrap(option.s("name"), width - 6)).append('\n');
+            }
             if (!item.s("notes").isEmpty()) out.append("   > ").append(wrap(item.s("notes"), width - 5)).append('\n');
         }
         out.append(repeat('=', width)).append('\n');
@@ -96,6 +108,15 @@ public final class Receipt {
         out.append(repeat('-', width)).append('\n');
         out.append(center(Models.nowText(), width)).append('\n');
         return out.toString();
+    }
+
+    /** Línea de detalle para una opción del platillo (guiso o presentación). */
+    private static String optionLine(LonchiDb.Row option) {
+        String line = "· " + option.s("name");
+        if ("guiso".equals(option.s("kind")) && option.l("price_cents") > 0) {
+            line += " (+" + Money.fmt(option.l("price_cents")) + ")";
+        }
+        return line;
     }
 
     public static String center(String text, int width) {

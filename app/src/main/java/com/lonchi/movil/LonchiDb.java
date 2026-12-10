@@ -14,7 +14,7 @@ import java.util.List;
 /** Esquema y consultas de LONCHI para Android. Todo el dinero se guarda en centavos. */
 public final class LonchiDb extends SQLiteOpenHelper {
     public static final String NAME = "lonchi.db";
-    public static final int VERSION = 1;
+    public static final int VERSION = 2;
 
     private final Context context;
 
@@ -162,7 +162,98 @@ public final class LonchiDb extends SQLiteOpenHelper {
                 "note TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')))");
         exec(db, "CREATE INDEX idx_inventory_movements ON inventory_movements(item_id, created_at)");
 
+        createV2(db);
         seed(db);
+        seedV2(db);
+    }
+
+    /** Tablas nuevas de la versión 2: guisos, presentaciones y opciones por platillo. */
+    private void createV2(SQLiteDatabase db) {
+        exec(db, "CREATE TABLE IF NOT EXISTS guisos(" +
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE," +
+                "price_cents INTEGER NOT NULL DEFAULT 0 CHECK(price_cents >= 0)," +
+                "active INTEGER NOT NULL DEFAULT 1)");
+        exec(db, "CREATE TABLE IF NOT EXISTS product_variants(" +
+                "id INTEGER PRIMARY KEY AUTOINCREMENT," +
+                "product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE," +
+                "name TEXT NOT NULL, price_cents INTEGER NOT NULL CHECK(price_cents >= 0)," +
+                "active INTEGER NOT NULL DEFAULT 1, UNIQUE(product_id, name))");
+        exec(db, "CREATE TABLE IF NOT EXISTS order_item_options(" +
+                "id INTEGER PRIMARY KEY AUTOINCREMENT," +
+                "item_id INTEGER NOT NULL REFERENCES order_items(id) ON DELETE CASCADE," +
+                "kind TEXT NOT NULL CHECK(kind IN ('guiso','variante'))," +
+                "name TEXT NOT NULL, price_cents INTEGER NOT NULL DEFAULT 0)");
+        exec(db, "CREATE INDEX IF NOT EXISTS idx_item_options ON order_item_options(item_id)");
+        try {
+            exec(db, "ALTER TABLE products ADD COLUMN needs_guiso INTEGER NOT NULL DEFAULT 0");
+        } catch (android.database.SQLException ignored) {
+            // La columna ya existe.
+        }
+    }
+
+    private void exec(SQLiteDatabase db, String sql, Object... args) {
+        db.execSQL(sql, stringArgs(args));
+    }
+
+    private void seedV2(SQLiteDatabase db) {
+        if (settingValue(db, "features_v2") != null) return;
+        String[] guisos = {"Asada", "Pastor", "Adobada", "Carnitas", "Chicharrón", "Pollo"};
+        for (String guiso : guisos) {
+            exec(db, "INSERT OR IGNORE INTO guisos(name, price_cents) VALUES (?, 0)", guiso);
+        }
+        String[][] dishes = {{"Panucho", "2200"}, {"Salbute", "2200"}};
+        for (String[] dish : dishes) {
+            exec(db, "INSERT INTO products(name, category, price_cents) " +
+                    "SELECT ?, 'Antojitos', ? WHERE NOT EXISTS (SELECT 1 FROM products WHERE name=?)",
+                    dish[0], Long.parseLong(dish[1]), dish[0]);
+        }
+        exec(db, "UPDATE products SET needs_guiso=1 WHERE name IN ('Tacos','Torta','Panucho','Salbute')");
+
+        Row refresco = rowOn(db, "SELECT id FROM products WHERE name='Refresco' LIMIT 1");
+        if (refresco != null && rowOn(db,
+                "SELECT COUNT(*) AS c FROM product_variants WHERE product_id=?", refresco.l("id")).l("c") == 0) {
+            long productId = refresco.l("id");
+            String[][] variants = {
+                    {"Coca-Cola 600 ml", "2500"},
+                    {"Fanta 600 ml", "2500"},
+                    {"Sprite 600 ml", "2500"},
+                    {"Manzana 600 ml", "2500"},
+                    {"Coca-Cola 1 L", "3500"},
+            };
+            for (String[] variant : variants) {
+                exec(db, "INSERT OR IGNORE INTO product_variants(product_id, name, price_cents) VALUES (?,?,?)",
+                        productId, variant[0], Long.parseLong(variant[1]));
+            }
+        }
+        setSettingValue(db, "features_v2", "1");
+    }
+
+    private Row rowOn(SQLiteDatabase db, String sql, Object... args) {
+        try (Cursor c = db.rawQuery(sql, stringArgs(args))) {
+            if (!c.moveToFirst()) return null;
+            Row row = new Row();
+            for (int i = 0; i < c.getColumnCount(); i++) {
+                switch (c.getType(i)) {
+                    case Cursor.FIELD_TYPE_NULL: row.put(c.getColumnName(i), null); break;
+                    case Cursor.FIELD_TYPE_INTEGER: row.put(c.getColumnName(i), c.getLong(i)); break;
+                    case Cursor.FIELD_TYPE_FLOAT: row.put(c.getColumnName(i), c.getDouble(i)); break;
+                    default: row.put(c.getColumnName(i), c.getString(i));
+                }
+            }
+            return row;
+        }
+    }
+
+    private String settingValue(SQLiteDatabase db, String key) {
+        Row row = rowOn(db, "SELECT value FROM settings WHERE key=?", key);
+        return row == null ? null : row.s("value");
+    }
+
+    private void setSettingValue(SQLiteDatabase db, String key, String value) {
+        ContentValues v = new ContentValues();
+        v.put("key", key);
+        v.put("value", value);
+        db.insertWithOnConflict("settings", null, v, SQLiteDatabase.CONFLICT_REPLACE);
     }
 
     private void seed(SQLiteDatabase db) {
@@ -207,8 +298,10 @@ public final class LonchiDb extends SQLiteOpenHelper {
     }
 
     @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-        // Las siguientes versiones deben migrar sin borrar datos del negocio.
-        throw new IllegalStateException("Versión de datos no compatible.");
+        if (oldVersion < 2) {
+            createV2(db);
+            seedV2(db);
+        }
     }
 
     private static void exec(SQLiteDatabase db, String sql) {
@@ -444,6 +537,104 @@ public final class LonchiDb extends SQLiteOpenHelper {
         return product.l("price_cents");
     }
 
+    public void setProductNeedsGuiso(long productId, boolean needs) {
+        ContentValues v = new ContentValues();
+        v.put("needs_guiso", needs ? 1 : 0);
+        update("products", v, "id=?", productId);
+    }
+
+    // ------------------------------------------------------------------
+    // Guisos
+    // ------------------------------------------------------------------
+
+    public List<Row> guisos(boolean onlyActive) {
+        String sql = "SELECT * FROM guisos" + (onlyActive ? " WHERE active=1" : "") + " ORDER BY active DESC, name";
+        return rows(sql);
+    }
+
+    public Row guisoByName(String name) {
+        return row("SELECT * FROM guisos WHERE name=? COLLATE NOCASE", name);
+    }
+
+    public long createGuiso(String name, long priceCents) {
+        ContentValues v = new ContentValues();
+        v.put("name", name);
+        v.put("price_cents", priceCents);
+        return insert("guisos", v);
+    }
+
+    public void updateGuiso(long id, String name, long priceCents, boolean active) {
+        ContentValues v = new ContentValues();
+        v.put("name", name);
+        v.put("price_cents", priceCents);
+        v.put("active", active ? 1 : 0);
+        update("guisos", v, "id=?", id);
+    }
+
+    public void setGuisoActive(long id, boolean active) {
+        ContentValues v = new ContentValues();
+        v.put("active", active ? 1 : 0);
+        update("guisos", v, "id=?", id);
+    }
+
+    public void deleteGuiso(long id) {
+        exec("DELETE FROM guisos WHERE id=?", id);
+    }
+
+    // ------------------------------------------------------------------
+    // Presentaciones (variantes)
+    // ------------------------------------------------------------------
+
+    public List<Row> variants(long productId) {
+        return rows("SELECT * FROM product_variants WHERE product_id=? ORDER BY active DESC, name", productId);
+    }
+
+    public Row variantByName(long productId, String name) {
+        return row("SELECT * FROM product_variants WHERE product_id=? AND name=? COLLATE NOCASE", productId, name);
+    }
+
+    public long createVariant(long productId, String name, long priceCents) {
+        ContentValues v = new ContentValues();
+        v.put("product_id", productId);
+        v.put("name", name);
+        v.put("price_cents", priceCents);
+        return insert("product_variants", v);
+    }
+
+    public void updateVariant(long id, String name, long priceCents, boolean active) {
+        ContentValues v = new ContentValues();
+        v.put("name", name);
+        v.put("price_cents", priceCents);
+        v.put("active", active ? 1 : 0);
+        update("product_variants", v, "id=?", id);
+    }
+
+    public void deleteVariant(long id) {
+        exec("DELETE FROM product_variants WHERE id=?", id);
+    }
+
+    // ------------------------------------------------------------------
+    // Opciones elegidas en cada platillo de la cuenta
+    // ------------------------------------------------------------------
+
+    public long addItemOption(long itemId, String kind, String name, long priceCents) {
+        ContentValues v = new ContentValues();
+        v.put("item_id", itemId);
+        v.put("kind", kind);
+        v.put("name", name);
+        v.put("price_cents", priceCents);
+        return insert("order_item_options", v);
+    }
+
+    public List<Row> itemOptions(long itemId) {
+        return rows("SELECT * FROM order_item_options WHERE item_id=? ORDER BY id", itemId);
+    }
+
+    public List<Row> orderItemOptions(long orderId) {
+        return rows("SELECT o.* FROM order_item_options o JOIN order_items i ON i.id=o.item_id " +
+                "WHERE i.order_id=? ORDER BY o.id", orderId);
+    }
+
     // ------------------------------------------------------------------
     // Mesas
     // ------------------------------------------------------------------
@@ -564,12 +755,6 @@ public final class LonchiDb extends SQLiteOpenHelper {
         return row("SELECT * FROM order_items WHERE id=?", itemId);
     }
 
-    public void setItemStatus(long itemId, String status) {
-        ContentValues v = new ContentValues();
-        v.put("kitchen_status", status);
-        update("order_items", v, "id=?", itemId);
-    }
-
     public void markPrinted(List<Long> itemIds) {
         if (itemIds == null || itemIds.isEmpty()) return;
         for (Long id : itemIds) exec("UPDATE order_items SET printed_at=datetime('now','localtime') WHERE id=?", id);
@@ -608,13 +793,6 @@ public final class LonchiDb extends SQLiteOpenHelper {
         update("orders", v, "id=?", orderId);
     }
 
-    public List<Row> kitchenItems() {
-        return rows("SELECT i.*, o.kind, o.status AS order_status, t.name AS table_name, o.customer_name, o.opened_at " +
-                "FROM order_items i JOIN orders o ON o.id=i.order_id " +
-                "LEFT JOIN dining_tables t ON t.id=o.table_id " +
-                "WHERE o.status='abierta' AND i.kitchen_status IN ('pendiente','preparando') ORDER BY o.id, i.id");
-    }
-
     public void moveItems(List<Long> itemIds, long targetOrderId) {
         if (itemIds == null) return;
         for (Long id : itemIds) exec("UPDATE order_items SET order_id=? WHERE id=?", targetOrderId, id);
@@ -623,9 +801,21 @@ public final class LonchiDb extends SQLiteOpenHelper {
     public void copyItems(List<Long> itemIds, long targetOrderId) {
         if (itemIds == null) return;
         for (Long id : itemIds) {
-            exec("INSERT INTO order_items(order_id, product_id, name, qty, unit_price_cents, notes, kitchen_status) " +
-                    "SELECT ?, product_id, name, qty, unit_price_cents, notes, kitchen_status FROM order_items WHERE id=?",
-                    targetOrderId, id);
+            Row item = orderItem(id);
+            if (item == null) continue;
+            Object productId = item.get("product_id");
+            ContentValues v = new ContentValues();
+            v.put("order_id", targetOrderId);
+            if (productId == null) v.putNull("product_id"); else v.put("product_id", ((Number) productId).longValue());
+            v.put("name", item.s("name"));
+            v.put("qty", item.i("qty"));
+            v.put("unit_price_cents", item.l("unit_price_cents"));
+            v.put("notes", item.s("notes"));
+            v.put("kitchen_status", item.s("kitchen_status"));
+            long newId = getWritableDatabase().insert("order_items", null, v);
+            for (Row option : itemOptions(id)) {
+                addItemOption(newId, option.s("kind"), option.s("name"), option.l("price_cents"));
+            }
         }
     }
 

@@ -10,14 +10,18 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.GridLayout;
+import android.widget.CheckBox;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
-/** Pantallas de venta: mostrador, cuentas, mesas, cobro y cocina. */
+/** Pantallas de venta: mostrador, cuentas, mesas y cobro. */
 public final class PosScreens {
     private final MainActivity a;
 
@@ -27,7 +31,7 @@ public final class PosScreens {
 
     public boolean handles(String screen) {
         return "sale".equals(screen) || "cart".equals(screen) || "payment".equals(screen)
-                || "tables".equals(screen) || "tablesManage".equals(screen) || "kitchen".equals(screen);
+                || "tables".equals(screen) || "tablesManage".equals(screen);
     }
 
     public void build(String screen) {
@@ -37,7 +41,6 @@ public final class PosScreens {
             case "payment": payment(); break;
             case "tables": tables(); break;
             case "tablesManage": tablesManage(); break;
-            case "kitchen": kitchen(); break;
             default: a.go("sale");
         }
     }
@@ -180,9 +183,128 @@ public final class PosScreens {
     }
 
     private void completeAdd(long productId) {
-        Services.addProduct(a.db, a.orderId, productId, 1, "");
-        a.toast("Agregado a la cuenta");
-        a.render();
+        LonchiDb.Row product = a.db.product(productId);
+        if (product == null) {
+            a.showError("Ese platillo ya no existe. Actualiza la pantalla.");
+            return;
+        }
+        List<LonchiDb.Row> variants = new ArrayList<>();
+        for (LonchiDb.Row variant : a.db.variants(productId)) {
+            if (variant.b("active")) variants.add(variant);
+        }
+        if (!variants.isEmpty()) {
+            final String[] labels = new String[variants.size()];
+            final List<LonchiDb.Row> choices = variants;
+            for (int i = 0; i < choices.size(); i++) {
+                labels[i] = choices.get(i).s("name") + " · " + Money.fmt(choices.get(i).l("price_cents"));
+            }
+            a.choose("Presentación de «" + product.s("name") + "»", labels, index -> {
+                LonchiDb.Row chosen = choices.get(index);
+                continueAdd(product, productId, new String[]{"variante", chosen.s("name"),
+                        String.valueOf(chosen.l("price_cents"))});
+            });
+            return;
+        }
+        continueAdd(product, productId, null);
+    }
+
+    private void continueAdd(LonchiDb.Row product, long productId, String[] variantOption) {
+        if (!product.b("needs_guiso")) {
+            finishAdd(productId, mergeOptions(variantOption, null));
+            return;
+        }
+        List<LonchiDb.Row> guisos = a.db.guisos(true);
+        if (guisos.isEmpty()) {
+            finishAdd(productId, mergeOptions(variantOption, null));
+            return;
+        }
+        showGuisoPicker(product, productId, variantOption, guisos);
+    }
+
+    private List<String[]> mergeOptions(String[] variantOption, List<String[]> guisoOptions) {
+        List<String[]> options = new ArrayList<>();
+        if (variantOption != null) options.add(variantOption);
+        if (guisoOptions != null) options.addAll(guisoOptions);
+        return options;
+    }
+
+    /** Diálogo con buscador para elegir los guisos del platillo; se pueden elegir varios. */
+    private void showGuisoPicker(LonchiDb.Row product, long productId, String[] variantOption,
+                                 List<LonchiDb.Row> guisos) {
+        LinearLayout box = a.column();
+        box.setPadding(a.dp(4), a.dp(4), a.dp(4), 0);
+        final EditText search = a.bareInput("Buscar guiso…", "", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        box.addView(search);
+
+        ScrollView scroll = new ScrollView(a);
+        LinearLayout list = a.column();
+        scroll.addView(list);
+        LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(-1, a.dp(240));
+        scrollParams.topMargin = a.dp(8);
+        box.addView(scroll, scrollParams);
+
+        final Map<Long, Boolean> checked = new LinkedHashMap<>();
+        final Map<Long, LonchiDb.Row> byId = new LinkedHashMap<>();
+        for (LonchiDb.Row guiso : guisos) {
+            checked.put(guiso.l("id"), false);
+            byId.put(guiso.l("id"), guiso);
+        }
+
+        final Runnable rebuild = new Runnable() {
+            @Override public void run() {
+                list.removeAllViews();
+                String filter = search.getText().toString().trim().toLowerCase(Locale.ROOT);
+                int shown = 0;
+                for (LonchiDb.Row guiso : guisos) {
+                    String name = guiso.s("name");
+                    if (!filter.isEmpty() && !name.toLowerCase(Locale.ROOT).contains(filter)) continue;
+                    CheckBox check = new CheckBox(a);
+                    check.setText(name + (guiso.l("price_cents") > 0
+                            ? "  (+" + Money.fmt(guiso.l("price_cents")) + ")" : ""));
+                    check.setTextColor(MainActivity.BROWN);
+                    check.setChecked(Boolean.TRUE.equals(checked.get(guiso.l("id"))));
+                    check.setOnCheckedChangeListener((button, value) -> checked.put(guiso.l("id"), value));
+                    list.addView(check);
+                    shown++;
+                }
+                if (shown == 0) list.addView(a.hint("Ningún guiso coincide con «" + filter + "»."));
+            }
+        };
+        rebuild.run();
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) { rebuild.run(); }
+        });
+
+        AlertDialog dialog = new AlertDialog.Builder(a)
+                .setTitle("Guisos para «" + product.s("name") + "»")
+                .setMessage("Toca para elegir uno o varios. Si no lleva guiso, deja todo sin marcar.")
+                .setView(box)
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Agregar", null)
+                .create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            List<String[]> guisoOptions = new ArrayList<>();
+            for (Map.Entry<Long, Boolean> entry : checked.entrySet()) {
+                if (!Boolean.TRUE.equals(entry.getValue())) continue;
+                LonchiDb.Row guiso = byId.get(entry.getKey());
+                guisoOptions.add(new String[]{"guiso", guiso.s("name"), String.valueOf(guiso.l("price_cents"))});
+            }
+            dialog.dismiss();
+            finishAdd(productId, mergeOptions(variantOption, guisoOptions));
+        }));
+        dialog.show();
+    }
+
+    private void finishAdd(long productId, List<String[]> options) {
+        try {
+            Services.addProduct(a.db, a.orderId, productId, 1, "", options);
+            a.toast("Agregado a la cuenta");
+            a.render();
+        } catch (Exception e) {
+            a.showError(e);
+        }
     }
 
     // ------------------------------------------------------------------
@@ -280,6 +402,13 @@ public final class PosScreens {
         info.addView(name);
         info.addView(a.hint(item.i("qty") + " × " + Money.fmt(item.l("unit_price_cents")) +
                 "  =  " + Money.fmt(item.i("qty") * item.l("unit_price_cents"))));
+        for (LonchiDb.Row option : a.db.itemOptions(item.l("id"))) {
+            String line = "· " + option.s("name");
+            if ("guiso".equals(option.s("kind")) && option.l("price_cents") > 0) {
+                line += "  (+" + Money.fmt(option.l("price_cents")) + ")";
+            }
+            info.addView(a.hint(line));
+        }
         if (!item.s("notes").isEmpty()) info.addView(a.hint("📝 " + item.s("notes")));
         head.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
         card.addView(head);
@@ -458,10 +587,18 @@ public final class PosScreens {
                 a.payMixedCash = receivedField[0].getText().toString();
                 updateRest(rest, total);
             }));
+            final EditText refMixed = a.input(mixCard, "Folio del voucher de la tarjeta (opcional)",
+                    a.payReference, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+            refMixed.addTextChangedListener(watcher(() -> a.payReference = refMixed.getText().toString()));
         } else if ("tarjeta".equals(a.payMethod) || "transferencia".equals(a.payMethod)) {
+            boolean card = "tarjeta".equals(a.payMethod);
             LinearLayout refCard = a.card(a.body);
-            refCard.addView(a.text("Referencia o autorización (opcional)", 13, MainActivity.BROWN));
-            final EditText ref = a.input(refCard, "Folio del voucher", a.payReference, InputType.TYPE_CLASS_TEXT);
+            refCard.addView(a.text(card ? "Folio de la operación / voucher (opcional)"
+                    : "Folio de la transferencia (opcional)", 13, MainActivity.BROWN));
+            final EditText ref = a.input(refCard,
+                    card ? "Ej. 123456, el número del voucher de la terminal"
+                            : "Ej. referencia SPEI de 12 dígitos",
+                    a.payReference, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
             ref.addTextChangedListener(watcher(() -> a.payReference = ref.getText().toString()));
         } else if ("fiado".equals(a.payMethod)) {
             LinearLayout creditCard = a.card(a.body);
@@ -518,6 +655,9 @@ public final class PosScreens {
                 a.screen = "sale";
                 a.render();
                 a.showReceipt("Ticket #" + paid.orderId, ticket);
+                if (a.printerConfigured() && "1".equals(a.db.setting("printer_auto", "0"))) {
+                    a.printText(ticket, "Ticket");
+                }
             } catch (Exception e) {
                 a.showError(e);
             }
@@ -696,67 +836,6 @@ public final class PosScreens {
             });
             card.addView(actions);
         }
-    }
-
-    // ------------------------------------------------------------------
-    // Cocina
-    // ------------------------------------------------------------------
-
-    private void kitchen() {
-        a.title("Cocina", "Comandas pendientes y en preparación.");
-        List<LonchiDb.Row> items = a.db.kitchenItems();
-        if (items.isEmpty()) {
-            a.card(a.body).addView(a.hint("No hay comandas pendientes. Todo está al día. 🎉"));
-        }
-        long lastOrder = -1;
-        for (LonchiDb.Row item : items) {
-            if (item.l("order_id") != lastOrder) {
-                lastOrder = item.l("order_id");
-                LinearLayout orderHead = a.row();
-                orderHead.setGravity(Gravity.CENTER_VERTICAL);
-                String where = item.s("table_name").isEmpty()
-                        ? Models.label(Models.ORDER_KINDS, item.s("kind")) : item.s("table_name");
-                TextView title = a.text("Cuenta #" + item.l("order_id") + " · " + where, 15, MainActivity.BROWN);
-                title.setTypeface(null, Typeface.BOLD);
-                orderHead.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-                Button share = a.makeButton("Comanda", MainActivity.GHOST);
-                share.setOnClickListener(v -> a.safe(() -> a.shareText(Receipt.comanda(a.db, item.l("order_id")))));
-                orderHead.addView(share);
-                a.body.addView(orderHead);
-            }
-            LinearLayout card = a.card(a.body);
-            LinearLayout head = a.row();
-            head.setGravity(Gravity.CENTER_VERTICAL);
-            LinearLayout info = a.column();
-            TextView name = a.text(item.i("qty") + " × " + item.s("name"), 15, MainActivity.BROWN);
-            name.setTypeface(null, Typeface.BOLD);
-            info.addView(name);
-            if (!item.s("notes").isEmpty()) info.addView(a.hint("📝 " + item.s("notes")));
-            info.addView(a.hint(a.dateText(item.s("opened_at"))));
-            head.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
-            head.addView(a.badge(Models.label(Models.KITCHEN_STATUS, item.s("kitchen_status")),
-                    "lista".equals(item.s("kitchen_status")) ? MainActivity.GREEN : MainActivity.ORANGE));
-            card.addView(head);
-
-            LinearLayout actions = a.row();
-            final long itemId = item.l("id");
-            a.inlineButton(actions, "Preparando", MainActivity.OUTLINE, 1, () -> {
-                a.db.setItemStatus(itemId, "preparando");
-                a.render();
-            });
-            a.inlineButton(actions, "Lista", MainActivity.SUCCESS, 1, () -> {
-                a.db.setItemStatus(itemId, "lista");
-                a.render();
-            });
-            a.inlineButton(actions, "Entregada", MainActivity.GHOST, 1, () -> {
-                a.db.setItemStatus(itemId, "entregada");
-                a.render();
-            });
-            card.addView(actions);
-        }
-        LinearLayout foot = a.row();
-        a.inlineButton(foot, "Ver cuentas abiertas", MainActivity.OUTLINE, 1, () -> a.go("orders"));
-        a.body.addView(foot);
     }
 
     private void lonchiCheck() {

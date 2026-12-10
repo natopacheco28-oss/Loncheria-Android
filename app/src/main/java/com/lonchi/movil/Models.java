@@ -16,7 +16,6 @@ public final class Models {
 
     public static final LinkedHashMap<String, String> ORDER_KINDS = new LinkedHashMap<>();
     public static final LinkedHashMap<String, String> PAYMENT_METHODS = new LinkedHashMap<>();
-    public static final LinkedHashMap<String, String> KITCHEN_STATUS = new LinkedHashMap<>();
     public static final LinkedHashMap<String, String> TABLE_STATUS = new LinkedHashMap<>();
     public static final LinkedHashMap<String, String> ROLE_LABELS = new LinkedHashMap<>();
     public static final LinkedHashMap<String, String> PERMISSION_LABELS = new LinkedHashMap<>();
@@ -33,11 +32,6 @@ public final class Models {
         PAYMENT_METHODS.put("transferencia", "Transferencia");
         PAYMENT_METHODS.put("fiado", "Fiado");
 
-        KITCHEN_STATUS.put("pendiente", "Pendiente");
-        KITCHEN_STATUS.put("preparando", "Preparando");
-        KITCHEN_STATUS.put("lista", "Lista");
-        KITCHEN_STATUS.put("entregada", "Entregada");
-
         TABLE_STATUS.put("libre", "Libre");
         TABLE_STATUS.put("ocupada", "Ocupada");
         TABLE_STATUS.put("por_cobrar", "Por cobrar");
@@ -48,7 +42,7 @@ public final class Models {
 
         PERMISSION_LABELS.put("pos", "Vender");
         PERMISSION_LABELS.put("tables", "Mesas");
-        PERMISSION_LABELS.put("kitchen", "Cocina");
+        PERMISSION_LABELS.put("guisos", "Guisos");
         PERMISSION_LABELS.put("orders", "Pedidos");
         PERMISSION_LABELS.put("menu", "Platillos y menú");
         PERMISSION_LABELS.put("cash", "Caja");
@@ -59,10 +53,10 @@ public final class Models {
         PERMISSION_LABELS.put("staff", "Empleados");
         PERMISSION_LABELS.put("backups", "Respaldos");
 
-        PERMISSIONS.put("dueno", set("pos", "tables", "kitchen", "orders", "menu", "cash", "credit",
+        PERMISSIONS.put("dueno", set("pos", "tables", "guisos", "orders", "menu", "cash", "credit",
                 "inventory", "expenses", "reports", "staff", "backups"));
-        PERMISSIONS.put("cajero", set("pos", "tables", "kitchen", "orders", "cash", "credit", "expenses", "reports"));
-        PERMISSIONS.put("cocina", set("kitchen"));
+        PERMISSIONS.put("cajero", set("pos", "tables", "guisos", "orders", "cash", "credit", "expenses", "reports"));
+        PERMISSIONS.put("cocina", set("guisos"));
     }
 
     private static Set<String> set(String... values) {

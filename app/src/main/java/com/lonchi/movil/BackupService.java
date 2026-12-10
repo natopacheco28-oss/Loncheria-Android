@@ -51,7 +51,7 @@ public final class BackupService {
         info.put("created_at", new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.ROOT).format(new Date()));
         info.put("label", label == null ? "manual" : label);
         info.put("schema_version", LonchiDb.VERSION);
-        info.put("app_version", "1.0.0");
+        info.put("app_version", "1.1.0");
         info.put("size_bytes", temp.length());
         try (ZipOutputStream zip = new ZipOutputStream(new FileOutputStream(archive))) {
             zip.putNextEntry(new ZipEntry("lonchi.db"));

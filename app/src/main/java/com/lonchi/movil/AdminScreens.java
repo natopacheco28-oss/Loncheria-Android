@@ -46,6 +46,8 @@ public final class AdminScreens {
             case "staff": staff(); break;
             case "staffForm": staffForm(); break;
             case "settings": settings(); break;
+            case "guisos": guisos(); break;
+            case "printer": printer(); break;
             case "backups": backups(); break;
             case "help": help(); break;
             case "credit": credit(); break;
@@ -68,7 +70,8 @@ public final class AdminScreens {
         TextView name = a.text(a.session.name, 16, MainActivity.BROWN);
         name.setTypeface(null, Typeface.BOLD);
         info.addView(name);
-        info.addView(a.hint(a.session.roleLabel() + " · @" + a.session.username));
+        info.addView(a.hint(a.session.roleLabel() +
+                (a.session.username.isEmpty() ? "" : " · @" + a.session.username)));
         head.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
         head.addView(a.badge(a.db.currentCash() == null ? "Caja cerrada" : "Caja abierta",
                 a.db.currentCash() == null ? MainActivity.RED : MainActivity.GREEN));
@@ -77,6 +80,7 @@ public final class AdminScreens {
 
         String[][] items = {
                 {"orders", "🧾 Pedidos abiertos", "orders"},
+                {"guisos", "🥣 Guisos y salsas", "guisos"},
                 {"menu", "🍽️ Platillos y menú", "menu"},
                 {"inventory", "📦 Inventario", "inventory"},
                 {"expenses", "💸 Gastos", "expenses"},
@@ -84,6 +88,7 @@ public final class AdminScreens {
                 {"credit", "🤝 Fiado y clientes", "credit"},
                 {"staff", "👥 Empleados", "staff"},
                 {"settings", "⚙️ Configuraciones", "backups"},
+                {"printer", "🖨️ Impresora Bluetooth", "backups"},
                 {"backups", "💾 Respaldos", "backups"},
                 {"help", "❓ Ayuda", null}
         };
@@ -98,9 +103,6 @@ public final class AdminScreens {
             button.setGravity(Gravity.CENTER);
             button.setOnClickListener(v -> a.go(target));
             a.gridAdd(grid, button, index++);
-        }
-        if (a.session.can("kitchen")) {
-            a.button(a.body, "👩‍🍳 Ver la cocina", MainActivity.OUTLINE, () -> a.go("kitchen"));
         }
     }
 
@@ -447,12 +449,18 @@ public final class AdminScreens {
         isPackage.setChecked(!isNew && product.b("is_package"));
         card.addView(isPackage);
 
+        final CheckBox needsGuiso = new CheckBox(a);
+        needsGuiso.setText("Pide guiso al venderlo (tacos, tortas, panuchos, salbutes…)");
+        needsGuiso.setTextColor(MainActivity.BROWN);
+        needsGuiso.setChecked(!isNew && product.b("needs_guiso"));
+        card.addView(needsGuiso);
+
         a.button(a.body, isNew ? "Crear platillo" : "Guardar cambios", MainActivity.PRIMARY, () -> {
             try {
                 long cents = Money.parse(price.getText().toString());
                 long id = Services.saveProduct(a.db, isNew ? null : a.productId,
                         name.getText().toString(), category.getText().toString(), cents,
-                        isPackage.isChecked(), null);
+                        isPackage.isChecked(), null, needsGuiso.isChecked());
                 a.productId = id;
                 a.toast("Platillo guardado");
                 a.screen = "productForm";
@@ -461,6 +469,64 @@ public final class AdminScreens {
                 a.showError(e);
             }
         });
+
+        if (!isNew) {
+            a.label(a.body, "Presentaciones (tamaño o sabor, opcional)");
+            a.body.addView(a.hint("Útil para refrescos y aguas: al tocar el platillo en la venta se pedirá elegir una. " +
+                    "Si agregas presentaciones, cada una lleva su propio precio."));
+            List<LonchiDb.Row> variants = a.db.variants(a.productId);
+            for (LonchiDb.Row variant : variants) {
+                LinearLayout line = a.row();
+                line.setGravity(Gravity.CENTER_VERTICAL);
+                LinearLayout info = a.column();
+                TextView variantName = a.text(variant.s("name"), 14, MainActivity.BROWN);
+                variantName.setTypeface(null, Typeface.BOLD);
+                info.addView(variantName);
+                info.addView(a.hint(Money.fmt(variant.l("price_cents"))
+                        + (variant.b("active") ? "" : " · pausada")));
+                line.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
+                Button editVariant = a.makeButton("Editar", MainActivity.GHOST);
+                editVariant.setOnClickListener(v -> a.promptText("Presentación", "Nombre (ej. Coca-Cola 1 L)",
+                        variant.s("name"), newName -> a.promptMoney("Precio de " + newName.trim(),
+                                variant.l("price_cents"), priceCents -> {
+                                    try {
+                                        Services.saveVariant(a.db, variant.l("id"), a.productId, newName,
+                                                priceCents, variant.b("active"));
+                                        a.render();
+                                    } catch (Exception e) { a.showError(e); }
+                                })));
+                line.addView(editVariant);
+                Button toggle = a.makeButton(variant.b("active") ? "Pausar" : "Activar", MainActivity.GHOST);
+                toggle.setOnClickListener(v -> {
+                    try {
+                        Services.saveVariant(a.db, variant.l("id"), a.productId, variant.s("name"),
+                                variant.l("price_cents"), !variant.b("active"));
+                    } catch (Exception e) {
+                        a.showError(e);
+                        return;
+                    }
+                    a.render();
+                });
+                line.addView(toggle);
+                Button deleteVariant = a.makeButton("Quitar", MainActivity.GHOST);
+                deleteVariant.setOnClickListener(v -> a.confirm("Borrar presentación",
+                        "¿Borrar «" + variant.s("name") + "»? Las ventas anteriores se conservan.",
+                        () -> { a.db.deleteVariant(variant.l("id")); a.render(); }));
+                line.addView(deleteVariant);
+                a.body.addView(line);
+            }
+            a.button(a.body, "Agregar presentación", MainActivity.OUTLINE, () ->
+                    a.promptText("Nueva presentación", "Ej. Coca-Cola 1 L, Media hora, Grande", "", newVariant ->
+                            a.promptMoney("Precio de «" + newVariant.trim() + "»",
+                                    product == null ? 0 : product.l("price_cents"), cents -> {
+                                        try {
+                                            Services.createVariant(a.db, a.productId, newVariant, cents);
+                                            a.render();
+                                        } catch (Exception e) {
+                                            a.showError(e);
+                                        }
+                                    })));
+        }
 
         if (isPackage.isChecked() && a.productId > 0) {
             a.label(a.body, "Componentes del paquete");
@@ -1189,8 +1255,227 @@ public final class AdminScreens {
         });
 
         a.divider(a.body);
+
+        LinearLayout account = a.card(a.body);
+        TextView accountTitle = a.text("Cuenta del software", 16, MainActivity.BROWN);
+        accountTitle.setTypeface(null, Typeface.BOLD);
+        account.addView(accountTitle);
+        account.addView(a.hint(Master.hasCustomUser(a.db)
+                ? "El usuario del software está personalizado. La clave maestra no cambia."
+                : "Puedes crear un usuario propio para el software. Se pedirá la clave maestra."));
+        a.button(account, "Cambiar usuario del software", MainActivity.OUTLINE, () ->
+                a.promptPin("Clave maestra", "Escribe la clave maestra", key -> {
+                    if (!Master.authorized(a.db, key)) {
+                        throw new IllegalArgumentException("La clave maestra no es correcta.");
+                    }
+                    a.promptText("Usuario del software", "Nuevo usuario (mínimo 3 letras o números)",
+                            Master.customUser(a.db), value -> {
+                                Master.setUsername(a.db, value);
+                                a.toast("Usuario del software actualizado.");
+                                a.render();
+                            });
+                }));
+        account.addView(a.hint("Este equipo está vinculado a la cuenta. Si abres un respaldo en otro " +
+                "teléfono, se pedirá la cuenta maestra."));
+
+        LinearLayout printerCard = a.card(a.body);
+        TextView printerTitle = a.text("Impresora Bluetooth", 16, MainActivity.BROWN);
+        printerTitle.setTypeface(null, Typeface.BOLD);
+        printerCard.addView(printerTitle);
+        printerCard.addView(a.hint(a.printerConfigured()
+                ? "Conectada: " + a.printerName()
+                : "Sin impresora configurada. Puedes vincular una térmica ESC/POS."));
+        a.button(printerCard, "Configurar impresora", MainActivity.OUTLINE, () -> a.go("printer"));
+
+        LinearLayout logoCard = a.card(a.body);
+        TextView logoTitle = a.text("Logo para los tickets", 16, MainActivity.BROWN);
+        logoTitle.setTypeface(null, Typeface.BOLD);
+        logoCard.addView(logoTitle);
+        logoCard.addView(a.hint("Elige una imagen con fondo claro. Se imprime arriba del ticket."));
+        if (a.hasLogo()) {
+            android.widget.ImageView preview = a.logoView(a.dp(76));
+            LinearLayout.LayoutParams previewParams = new LinearLayout.LayoutParams(-2, a.dp(76));
+            previewParams.gravity = Gravity.START;
+            previewParams.topMargin = a.dp(8);
+            logoCard.addView(preview, previewParams);
+        }
+        LinearLayout logoActions = a.row();
+        a.inlineButton(logoActions, a.hasLogo() ? "Cambiar logo" : "Elegir logo",
+                MainActivity.OUTLINE, 1, a::pickLogo);
+        if (a.hasLogo()) {
+            a.inlineButton(logoActions, "Quitar logo", MainActivity.DANGER, 1, () ->
+                    a.confirm("Quitar logo", "¿Quitar el logo de los tickets?", a::removeLogo));
+        }
+        logoCard.addView(logoActions);
+
         a.body.addView(a.hint("Esta app funciona sin internet. Todos los datos viven en este teléfono; " +
-                "haz respaldos con frecuencia."));
+                "haz respaldos con frecuencia. · Lonchi Móvil v" + a.appVersion()));
+    }
+
+    // ------------------------------------------------------------------
+    // Impresora Bluetooth
+    // ------------------------------------------------------------------
+
+    private void printer() {
+        a.title("Impresora Bluetooth", "Vincula tu impresora térmica y ajusta cómo imprime.");
+        if (!BtPrinter.available()) {
+            a.card(a.body).addView(a.hint("Este equipo no tiene Bluetooth. Conecta una impresora por USB " +
+                    "o usa otro teléfono."));
+            return;
+        }
+        if (!a.hasBluetoothPermission()) {
+            LinearLayout card = a.card(a.body);
+            card.addView(a.text("Permiso necesario", 15, MainActivity.RED));
+            card.addView(a.hint("Android necesita autorización para ver y usar la impresora Bluetooth."));
+            a.button(card, "Permitir Bluetooth", MainActivity.PRIMARY, a::requestBluetoothPermission);
+            return;
+        }
+        if (!BtPrinter.enabled()) {
+            LinearLayout card = a.card(a.body);
+            card.addView(a.hint("El Bluetooth está apagado. Enciéndelo en los ajustes de Android y vuelve aquí."));
+            a.button(card, "Ya lo encendí", MainActivity.OUTLINE, a::render);
+        }
+
+        LinearLayout status = a.card(a.body);
+        TextView title = a.text(a.printerConfigured() ? "Impresora activa" : "Sin impresora", 16,
+                a.printerConfigured() ? MainActivity.GREEN : MainActivity.RED);
+        title.setTypeface(null, Typeface.BOLD);
+        status.addView(title);
+        if (a.printerConfigured()) {
+            status.addView(a.hint(a.printerName()));
+            status.addView(a.hint("Ancho: " + a.db.setting("printer_width_mm", "80") + " mm"));
+        }
+        a.button(status, "Elegir impresora vinculada", MainActivity.PRIMARY, () -> {
+            List<BtPrinter.DeviceInfo> devices = BtPrinter.bonded(a);
+            if (devices.isEmpty()) {
+                a.info("Sin impresoras vinculadas",
+                        "Primero vincula la impresora desde los ajustes de Bluetooth de Android. " +
+                                "Después vuelve a esta pantalla.");
+                return;
+            }
+            String[] names = new String[devices.size() + 1];
+            names[0] = "Quitar impresora";
+            for (int i = 0; i < devices.size(); i++) {
+                names[i + 1] = devices.get(i).name + "\n" + devices.get(i).address;
+            }
+            a.choose("Impresoras vinculadas", names, index -> {
+                if (index == 0) {
+                    a.db.setSetting("printer_bt_mac", "");
+                    a.db.setSetting("printer_bt_name", "");
+                    a.toast("Impresora quitada.");
+                } else {
+                    BtPrinter.DeviceInfo info = devices.get(index - 1);
+                    a.db.setSetting("printer_bt_mac", info.address);
+                    a.db.setSetting("printer_bt_name", info.name);
+                    a.db.setSetting("printer_bt_enabled", "1");
+                    a.toast("Impresora guardada: " + info.name);
+                }
+                a.render();
+            });
+        });
+
+        if (a.printerConfigured()) {
+            a.button(a.body, "Imprimir prueba", MainActivity.SUCCESS, a::printTest);
+        }
+
+        LinearLayout options = a.card(a.body);
+        final CheckBox auto = new CheckBox(a);
+        auto.setText("Imprimir el ticket automáticamente al cobrar");
+        auto.setTextColor(MainActivity.BROWN);
+        auto.setChecked("1".equals(a.db.setting("printer_auto", "0")));
+        auto.setOnCheckedChangeListener((button, checked) ->
+                a.db.setSetting("printer_auto", checked ? "1" : "0"));
+        options.addView(auto);
+
+        final CheckBox enabled = new CheckBox(a);
+        enabled.setText("Usar la impresora Bluetooth");
+        enabled.setTextColor(MainActivity.BROWN);
+        enabled.setChecked(!"0".equals(a.db.setting("printer_bt_enabled", "1")));
+        enabled.setOnCheckedChangeListener((button, checked) ->
+                a.db.setSetting("printer_bt_enabled", checked ? "1" : "0"));
+        options.addView(enabled);
+
+        a.body.addView(a.hint("Consejo: usa una impresora térmica de 58 mm u 80 mm compatible con ESC/POS. " +
+                "Las comandas y los cortes también se pueden imprimir desde sus pantallas."));
+    }
+
+    // ------------------------------------------------------------------
+    // Guisos
+    // ------------------------------------------------------------------
+
+    private void guisos() {
+        a.title("Guisos y salsas", "Los que puedes elegir al preparar tacos, tortas, panuchos y salbutes.");
+        a.button(a.body, "＋ Agregar guiso", MainActivity.PRIMARY, () ->
+                a.promptText("Nuevo guiso", "Ej. Asada, Pastor, Chicharrón", "", name -> {
+                    if (name.trim().isEmpty()) {
+                        throw new IllegalArgumentException("Escribe el nombre del guiso.");
+                    }
+                    a.promptMoney("Precio extra de «" + name.trim() + "» (0 si está incluido)", 0, cents -> {
+                        try {
+                            Services.createGuiso(a.db, name, cents);
+                            a.toast("Guiso agregado");
+                            a.render();
+                        } catch (Exception e) {
+                            a.showError(e);
+                        }
+                    });
+                }));
+
+        List<LonchiDb.Row> guisos = a.db.guisos(false);
+        if (guisos.isEmpty()) {
+            a.card(a.body).addView(a.hint("Todavía no hay guisos. Agrega los que manejas: asada, pastor, carnitas…"));
+        }
+        for (LonchiDb.Row guiso : guisos) {
+            LinearLayout card = a.card(a.body);
+            LinearLayout head = a.row();
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout info = a.column();
+            TextView nameText = a.text(guiso.s("name"), 15, MainActivity.BROWN);
+            nameText.setTypeface(null, Typeface.BOLD);
+            info.addView(nameText);
+            info.addView(a.hint(guiso.l("price_cents") > 0
+                    ? "+" + Money.fmt(guiso.l("price_cents")) + " por platillo"
+                    : "Sin costo extra"));
+            head.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
+            if (!guiso.b("active")) head.addView(a.badge("Pausado", MainActivity.RED));
+            card.addView(head);
+            LinearLayout actions = a.row();
+            a.inlineButton(actions, "Editar", MainActivity.OUTLINE, 1, () ->
+                    a.promptText("Guiso", "Nombre", guiso.s("name"), newName ->
+                            a.promptMoney("Precio extra de «" + newName.trim() + "»",
+                                    guiso.l("price_cents"), price -> {
+                                        try {
+                                            Services.saveGuiso(a.db, guiso.l("id"), newName, price, guiso.b("active"));
+                                            a.render();
+                                        } catch (Exception e) {
+                                            a.showError(e);
+                                        }
+                                    })));
+            a.inlineButton(actions, guiso.b("active") ? "Pausar" : "Activar", MainActivity.OUTLINE, 1, () -> {
+                a.db.setGuisoActive(guiso.l("id"), !guiso.b("active"));
+                a.render();
+            });
+            a.inlineButton(actions, "Borrar", MainActivity.DANGER, 1, () ->
+                    a.confirm("Borrar guiso", "¿Borrar «" + guiso.s("name") + "»? Las ventas anteriores se conservan.",
+                            () -> { a.db.deleteGuiso(guiso.l("id")); a.render(); }));
+            card.addView(actions);
+        }
+
+        a.divider(a.body);
+        a.label(a.body, "Platillos que piden guiso");
+        a.body.addView(a.hint("Marca los platillos que, al pedirlos, preguntan qué guiso lleva el cliente."));
+        List<LonchiDb.Row> products = a.db.products(null, "", false);
+        for (LonchiDb.Row product : products) {
+            CheckBox box = new CheckBox(a);
+            String label = product.s("name");
+            if (!product.b("active")) label += " (dado de baja)";
+            box.setText(label);
+            box.setTextColor(MainActivity.BROWN);
+            box.setChecked(product.b("needs_guiso"));
+            final long productId = product.l("id");
+            box.setOnCheckedChangeListener((button, checked) -> a.db.setProductNeedsGuiso(productId, checked));
+            a.body.addView(box);
+        }
     }
 
     // ------------------------------------------------------------------
@@ -1255,13 +1540,15 @@ public final class AdminScreens {
         a.title("Ayuda", "Guía rápida de LONCHI.");
         String[][] topics = {
                 {"Vender", "Elige el tipo de pedido, toca los platillos y luego «Ver la cuenta» para cobrar. " +
-                        "Puedes cobrar en efectivo, tarjeta, transferencia, fiado o mixto."},
+                        "Puedes cobrar en efectivo, tarjeta, transferencia, fiado o mixto. Con tarjeta o transferencia " +
+                        "puedes anotar el folio de la operación."},
                 {"Mesas", "Abre una mesa, agrega platillos y cobra. Desde la cuenta puedes moverla, unirla con otra " +
                         "o separar platillos en una cuenta nueva."},
                 {"Caja", "Abre la caja con tu fondo. Registra entradas y salidas. Al final haz el corte y cuenta " +
                         "el efectivo: la app calcula la diferencia."},
-                {"Cocina", "Las comandas llegan como pendientes. Marca Preparando, Lista y Entregada. " +
-                        "Puedes compartir la comanda."},
+                {"Guisos y presentaciones", "En Guisos defines qué platillos piden guiso (tacos, tortas, panuchos, " +
+                        "salbutes…). Al venderlos, toca el platillo y elige uno o varios guisos, o una presentación " +
+                        "como «Coca-Cola 1 L». Todo queda escrito en la cuenta, la comanda y el ticket."},
                 {"Platillos y menú", "Crea platillos con precio y categoría. Marca agotados y define precios " +
                         "especiales para el menú de hoy."},
                 {"Inventario", "Agrega insumos y recetas. Al cobrar una cuenta se descuentan automáticamente " +
@@ -1280,9 +1567,9 @@ public final class AdminScreens {
         }
         LinearLayout card = a.card(a.body);
         card.addView(a.text("Privacidad", 15, MainActivity.BROWN));
-        card.addView(a.hint("LONCHI funciona sin internet y sin nube. No pide datos personales ni contraseñas " +
-                "maestras. El acceso es por empleado con su PIN."));
-        a.body.addView(a.text("Versión 1.0.0 · LONCHI para Android", 12, MainActivity.MUTED));
+        card.addView(a.hint("LONCHI funciona sin internet y sin nube. Los datos viven solo en este teléfono. " +
+                "El acceso es por empleado con su PIN."));
+        a.body.addView(a.text("Versión " + a.appVersion() + " · LONCHI para Android", 12, MainActivity.MUTED));
     }
 
     // ------------------------------------------------------------------

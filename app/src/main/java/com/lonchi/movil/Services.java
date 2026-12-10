@@ -84,17 +84,42 @@ public final class Services {
             LonchiDb.Row existing = db.openOrderForTable(tableId);
             if (existing != null) return existing.l("id");
         }
-        return db.createOrder(kind, tableId, customerName, address, phone, null, staffId);
+        return db.createOrder(kind, tableId, customerName, address, phone, null, staffRef(staffId));
     }
 
-    public static long addProduct(LonchiDb db, long orderId, long productId, int qty, String notes) {
+    /** La cuenta maestra usa un id virtual (-1); para la base de datos equivale a «sin empleado». */
+    private static Long staffRef(Long staffId) {
+        return staffId == null || staffId <= 0 ? null : staffId;
+    }
+
+    /**
+     * Agrega un platillo a la cuenta.
+     * Las opciones son arreglos {tipo, nombre, precioCentavos} con tipo "variante" o "guiso":
+     * la variante reemplaza el precio base y los guisos suman su precio extra.
+     */
+    public static long addProduct(LonchiDb db, long orderId, long productId, int qty, String notes,
+                                  List<String[]> options) {
         if (qty <= 0) throw new IllegalArgumentException("La cantidad debe ser 1 o más.");
         LonchiDb.Row product = db.product(productId);
         if (product == null) throw new IllegalArgumentException("Ese platillo ya no existe. Actualiza la pantalla.");
         if (!product.b("active")) throw new IllegalArgumentException("Ese platillo está dado de baja.");
         if (product.b("sold_out")) throw new IllegalArgumentException("Hoy se agotó «" + product.s("name") + "». Elige otro platillo.");
         long price = db.priceFor(productId);
-        String extra = notes == null ? "" : notes.trim();
+        long extra = 0;
+        List<String[]> cleanOptions = new ArrayList<>();
+        if (options != null) {
+            for (String[] option : options) {
+                if (option == null || option.length < 3) continue;
+                long cents;
+                try { cents = Long.parseLong(option[2].trim()); } catch (NumberFormatException e) { cents = 0; }
+                String name = option[1] == null ? "" : option[1].trim();
+                if (name.isEmpty()) continue;
+                cleanOptions.add(new String[]{option[0], name, String.valueOf(cents)});
+                if ("variante".equals(option[0])) price = cents; else extra += cents;
+            }
+        }
+        long unitPrice = price + extra;
+        String notesText = notes == null ? "" : notes.trim();
         if (product.b("is_package")) {
             List<LonchiDb.Row> parts = db.packageItems(productId);
             if (!parts.isEmpty()) {
@@ -103,10 +128,18 @@ public final class Services {
                     if (included.length() > 0) included.append(", ");
                     included.append(part.i("qty")).append(" ").append(part.s("name"));
                 }
-                extra = (extra + " Incluye: " + included).trim();
+                notesText = (notesText + " Incluye: " + included).trim();
             }
         }
-        return db.addOrderItem(orderId, productId, product.s("name"), qty, price, extra, "pendiente");
+        long itemId = db.addOrderItem(orderId, productId, product.s("name"), qty, unitPrice, notesText, "pendiente");
+        for (String[] option : cleanOptions) {
+            db.addItemOption(itemId, option[0], option[1], Long.parseLong(option[2]));
+        }
+        return itemId;
+    }
+
+    public static long addProduct(LonchiDb db, long orderId, long productId, int qty, String notes) {
+        return addProduct(db, orderId, productId, qty, notes, null);
     }
 
     public static void addCustomItem(LonchiDb db, long orderId, String name, int qty, long unitPriceCents, String notes) {
@@ -277,7 +310,7 @@ public final class Services {
     public static long openSession(LonchiDb db, long openingCents, Long staffId) {
         if (openingCents < 0) throw new IllegalArgumentException("El fondo de caja no puede ser negativo.");
         if (db.currentCash() != null) throw new IllegalArgumentException("Ya hay una caja abierta. Haz el corte antes de abrir otra.");
-        return db.openCash(openingCents, staffId);
+        return db.openCash(openingCents, staffRef(staffId));
     }
 
     public static long addMovement(LonchiDb db, String kind, long amountCents, String reason) {
@@ -315,7 +348,7 @@ public final class Services {
         long sessionId = session.l("id");
         CashBreakdown data = breakdown(db, sessionId);
         long difference = countedCents - data.expectedCents;
-        db.closeCash(sessionId, countedCents, data.expectedCents, difference, staffId, note == null ? "" : note.trim());
+        db.closeCash(sessionId, countedCents, data.expectedCents, difference, staffRef(staffId), note == null ? "" : note.trim());
         CutResult result = new CutResult();
         result.sessionId = sessionId;
         result.openingCents = data.openingCents;
@@ -436,7 +469,7 @@ public final class Services {
     // ------------------------------------------------------------------
 
     public static long saveProduct(LonchiDb db, Long productId, String name, String category, long priceCents,
-                                   boolean isPackage, List<String[]> components) {
+                                   boolean isPackage, List<String[]> components, boolean needsGuiso) {
         String clean = name == null ? "" : name.trim();
         String cat = category == null || category.trim().isEmpty() ? "Comida" : category.trim();
         if (clean.isEmpty()) throw new IllegalArgumentException("Escribe el nombre del platillo.");
@@ -447,12 +480,74 @@ public final class Services {
             db.updateProduct(productId, clean, cat, priceCents, isPackage);
             id = productId;
         }
+        db.setProductNeedsGuiso(id, needsGuiso);
         if (isPackage) {
             if (components != null) db.replacePackageItems(id, components);
         } else {
             db.replacePackageItems(id, new ArrayList<>());
         }
         return id;
+    }
+
+    public static long saveProduct(LonchiDb db, Long productId, String name, String category, long priceCents,
+                                   boolean isPackage, List<String[]> components) {
+        return saveProduct(db, productId, name, category, priceCents, isPackage, components,
+                productId != null && db.product(productId) != null && db.product(productId).b("needs_guiso"));
+    }
+
+    // ------------------------------------------------------------------
+    // Guisos y presentaciones
+    // ------------------------------------------------------------------
+
+    public static long createGuiso(LonchiDb db, String name, long priceCents) {
+        String clean = name == null ? "" : name.trim();
+        if (clean.isEmpty()) throw new IllegalArgumentException("Escribe el nombre del guiso.");
+        if (priceCents < 0) throw new IllegalArgumentException("El precio extra no puede ser negativo.");
+        if (db.guisoByName(clean) != null) {
+            throw new IllegalArgumentException("Ya existe el guiso «" + clean + "».");
+        }
+        return db.createGuiso(clean, priceCents);
+    }
+
+    public static void saveGuiso(LonchiDb db, long id, String name, long priceCents, boolean active) {
+        String clean = name == null ? "" : name.trim();
+        if (clean.isEmpty()) throw new IllegalArgumentException("Escribe el nombre del guiso.");
+        if (priceCents < 0) throw new IllegalArgumentException("El precio extra no puede ser negativo.");
+        LonchiDb.Row other = db.guisoByName(clean);
+        if (other != null && other.l("id") != id) {
+            throw new IllegalArgumentException("Ya existe el guiso «" + clean + "».");
+        }
+        db.updateGuiso(id, clean, priceCents, active);
+    }
+
+    public static void deleteGuiso(LonchiDb db, long id) {
+        if (db.row("SELECT id FROM guisos WHERE id=?", id) == null) {
+            throw new IllegalArgumentException("Ese guiso ya no existe.");
+        }
+        db.deleteGuiso(id);
+    }
+
+    public static long createVariant(LonchiDb db, long productId, String name, long priceCents) {
+        String clean = name == null ? "" : name.trim();
+        if (clean.isEmpty()) throw new IllegalArgumentException("Escribe la presentación, por ejemplo «Coca-Cola 1 L».");
+        if (priceCents < 0) throw new IllegalArgumentException("El precio no puede ser negativo.");
+        if (db.product(productId) == null) throw new IllegalArgumentException("Primero guarda el platillo.");
+        if (db.variantByName(productId, clean) != null) {
+            throw new IllegalArgumentException("Ya existe la presentación «" + clean + "» para este platillo.");
+        }
+        return db.createVariant(productId, clean, priceCents);
+    }
+
+    public static void saveVariant(LonchiDb db, long variantId, long productId, String name,
+                                   long priceCents, boolean active) {
+        String clean = name == null ? "" : name.trim();
+        if (clean.isEmpty()) throw new IllegalArgumentException("Escribe la presentación.");
+        if (priceCents < 0) throw new IllegalArgumentException("El precio no puede ser negativo.");
+        LonchiDb.Row other = db.variantByName(productId, clean);
+        if (other != null && other.l("id") != variantId) {
+            throw new IllegalArgumentException("Ya existe la presentación «" + clean + "».");
+        }
+        db.updateVariant(variantId, clean, priceCents, active);
     }
 
     public static boolean deleteProduct(LonchiDb db, long productId) {
@@ -484,6 +579,9 @@ public final class Services {
                 ? Auth.usernameFrom(clean) : username.trim().toLowerCase(java.util.Locale.ROOT);
         if (user.length() < 3) user = user + "lonchi";
         user = Auth.validateUsername(user);
+        if (Master.matchesUsername(db, user)) {
+            throw new IllegalArgumentException("Ese usuario está reservado por el sistema. Elige otro.");
+        }
         String base = user;
         int counter = 2;
         while (db.countStaffWithUsername(base) > 0) base = user + counter++;
@@ -494,7 +592,14 @@ public final class Services {
     public static Session loginUser(LonchiDb db, String username, String pin) {
         if (username == null || username.trim().isEmpty() || pin == null || pin.trim().isEmpty()) return null;
         LonchiDb.Row row = db.staffByUsername(username.trim());
-        if (row == null || !Auth.checkPin(pin.trim(), row.s("pin_hash"), row.s("pin_salt"))) return null;
+        if (row != null && Auth.checkPin(pin.trim(), row.s("pin_hash"), row.s("pin_salt"))) {
+            return sessionFrom(row);
+        }
+        if (Master.verify(db, username, pin)) return Master.session(db);
+        return null;
+    }
+
+    public static Session sessionFrom(LonchiDb.Row row) {
         Session session = new Session();
         session.id = row.l("id");
         session.name = row.s("name");
@@ -525,6 +630,6 @@ public final class Services {
         if (description == null || description.trim().isEmpty()) throw new IllegalArgumentException("Escribe qué se compró o pagó.");
         if (amountCents <= 0) throw new IllegalArgumentException("El gasto debe ser mayor que cero.");
         return db.addExpense(description.trim(), amountCents,
-                category == null || category.trim().isEmpty() ? "General" : category.trim(), null, staffId);
+                category == null || category.trim().isEmpty() ? "General" : category.trim(), null, staffRef(staffId));
     }
 }

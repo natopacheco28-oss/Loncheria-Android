@@ -25,6 +25,7 @@ keystore.properties
 *.aab
 *.ap_
 *.dex
+dist/
 
 # OS
 Thumbs.db
