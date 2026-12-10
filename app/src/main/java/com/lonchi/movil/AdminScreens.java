@@ -47,8 +47,6 @@ public final class AdminScreens {
             case "staffForm": staffForm(); break;
             case "settings": settings(); break;
             case "guisos": guisos(); break;
-            case "printer": printer(); break;
-            case "backups": backups(); break;
             case "help": help(); break;
             case "credit": credit(); break;
             case "customer": customer(); break;
@@ -87,9 +85,7 @@ public final class AdminScreens {
                 {"reports", "📊 Reportes", "reports"},
                 {"credit", "🤝 Fiado y clientes", "credit"},
                 {"staff", "👥 Empleados", "staff"},
-                {"settings", "⚙️ Configuraciones", "backups"},
-                {"printer", "🖨️ Impresora Bluetooth", "backups"},
-                {"backups", "💾 Respaldos", "backups"},
+                {"settings", "⚙️ Configuración", "backups"},
                 {"help", "❓ Ayuda", null}
         };
         GridLayout grid = a.grid(a.body, 2);
@@ -1201,7 +1197,21 @@ public final class AdminScreens {
     // ------------------------------------------------------------------
 
     private void settings() {
-        a.title("Configuraciones", "Datos del negocio y preferencias.");
+        a.title("Configuración", "Todo en un solo lugar.");
+        LinearLayout tabs = a.chips(a.body);
+        a.chip(tabs, "General", "general".equals(a.settingsTab), () -> { a.settingsTab = "general"; a.render(); });
+        a.chip(tabs, "Impresora", "printer".equals(a.settingsTab), () -> { a.settingsTab = "printer"; a.render(); });
+        a.chip(tabs, "Respaldos", "backups".equals(a.settingsTab), () -> { a.settingsTab = "backups"; a.render(); });
+        a.chip(tabs, "Cuentas del software", "accounts".equals(a.settingsTab), () -> { a.settingsTab = "accounts"; a.render(); });
+        switch (a.settingsTab == null ? "general" : a.settingsTab) {
+            case "printer": printerTab(); break;
+            case "backups": backupsTab(); break;
+            case "accounts": accountsTab(); break;
+            default: generalTab();
+        }
+    }
+
+    private void generalTab() {
         LinearLayout card = a.card(a.body);
         final EditText name = a.input(card, "Nombre del negocio",
                 a.db.setting("business_name", "Mi lonchería"), InputType.TYPE_CLASS_TEXT);
@@ -1212,11 +1222,6 @@ public final class AdminScreens {
         final EditText footer = a.input(card, "Mensaje al pie del ticket",
                 a.db.setting("ticket_footer", "¡Gracias por su visita!"), InputType.TYPE_CLASS_TEXT);
 
-        a.field(card, "Ancho de la impresora", new android.view.View(a));
-        String[] widths = {"58 mm", "80 mm"};
-        int selected = "58".equals(a.db.setting("printer_width_mm", "80")) ? 0 : 1;
-        final Spinner width = a.spinner(card, widths, selected);
-
         final EditText tip = a.input(card, "Propina sugerida (%)",
                 a.db.setting("tip_suggested_percent", "10"), InputType.TYPE_CLASS_NUMBER);
 
@@ -1226,7 +1231,7 @@ public final class AdminScreens {
         inventory.setChecked(a.db.inventoryEnabled());
         card.addView(inventory);
 
-        a.button(a.body, "Guardar configuraciones", MainActivity.PRIMARY, () -> {
+        a.button(a.body, "Guardar cambios", MainActivity.PRIMARY, () -> {
             try {
                 String business = name.getText().toString().trim();
                 if (business.isEmpty()) throw new IllegalArgumentException("Escribe el nombre del negocio.");
@@ -1242,71 +1247,16 @@ public final class AdminScreens {
                 a.db.setSetting("business_address", address.getText().toString().trim());
                 a.db.setSetting("business_phone", phone.getText().toString().trim());
                 a.db.setSetting("ticket_footer", footer.getText().toString().trim());
-                a.db.setSetting("printer_width_mm", width.getSelectedItemPosition() == 0 ? "58" : "80");
                 a.db.setSetting("tip_suggested_percent", String.valueOf(percent));
                 a.db.setSetting("inventory_enabled", inventory.isChecked() ? "1" : "0");
                 a.render();
-                a.toast("Configuraciones guardadas");
+                a.toast("Datos guardados");
             } catch (NumberFormatException e) {
                 a.showError("Escribe un porcentaje válido, por ejemplo 10.");
             } catch (Exception e) {
                 a.showError(e);
             }
         });
-
-        a.divider(a.body);
-
-        LinearLayout account = a.card(a.body);
-        TextView accountTitle = a.text("Cuenta del software", 16, MainActivity.BROWN);
-        accountTitle.setTypeface(null, Typeface.BOLD);
-        account.addView(accountTitle);
-        account.addView(a.hint(Master.hasCustomUser(a.db)
-                ? "El usuario del software está personalizado. La clave maestra no cambia."
-                : "Puedes crear un usuario propio para el software. Se pedirá la clave maestra."));
-        a.button(account, "Cambiar usuario del software", MainActivity.OUTLINE, () ->
-                a.promptPin("Clave maestra", "Escribe la clave maestra", key -> {
-                    if (!Master.authorized(a.db, key)) {
-                        throw new IllegalArgumentException("La clave maestra no es correcta.");
-                    }
-                    a.promptText("Usuario del software", "Nuevo usuario (mínimo 3 letras o números)",
-                            Master.customUser(a.db), value -> {
-                                Master.setUsername(a.db, value);
-                                a.toast("Usuario del software actualizado.");
-                                a.render();
-                            });
-                }));
-        account.addView(a.hint("Este equipo está vinculado a la cuenta. Si abres un respaldo en otro " +
-                "teléfono, se pedirá la cuenta maestra."));
-
-        LinearLayout printerCard = a.card(a.body);
-        TextView printerTitle = a.text("Impresora Bluetooth", 16, MainActivity.BROWN);
-        printerTitle.setTypeface(null, Typeface.BOLD);
-        printerCard.addView(printerTitle);
-        printerCard.addView(a.hint(a.printerConfigured()
-                ? "Conectada: " + a.printerName()
-                : "Sin impresora configurada. Puedes vincular una térmica ESC/POS."));
-        a.button(printerCard, "Configurar impresora", MainActivity.OUTLINE, () -> a.go("printer"));
-
-        LinearLayout logoCard = a.card(a.body);
-        TextView logoTitle = a.text("Logo para los tickets", 16, MainActivity.BROWN);
-        logoTitle.setTypeface(null, Typeface.BOLD);
-        logoCard.addView(logoTitle);
-        logoCard.addView(a.hint("Elige una imagen con fondo claro. Se imprime arriba del ticket."));
-        if (a.hasLogo()) {
-            android.widget.ImageView preview = a.logoView(a.dp(76));
-            LinearLayout.LayoutParams previewParams = new LinearLayout.LayoutParams(-2, a.dp(76));
-            previewParams.gravity = Gravity.START;
-            previewParams.topMargin = a.dp(8);
-            logoCard.addView(preview, previewParams);
-        }
-        LinearLayout logoActions = a.row();
-        a.inlineButton(logoActions, a.hasLogo() ? "Cambiar logo" : "Elegir logo",
-                MainActivity.OUTLINE, 1, a::pickLogo);
-        if (a.hasLogo()) {
-            a.inlineButton(logoActions, "Quitar logo", MainActivity.DANGER, 1, () ->
-                    a.confirm("Quitar logo", "¿Quitar el logo de los tickets?", a::removeLogo));
-        }
-        logoCard.addView(logoActions);
 
         a.body.addView(a.hint("Esta app funciona sin internet. Todos los datos viven en este teléfono; " +
                 "haz respaldos con frecuencia. · Lonchi Móvil v" + a.appVersion()));
@@ -1316,25 +1266,21 @@ public final class AdminScreens {
     // Impresora Bluetooth
     // ------------------------------------------------------------------
 
-    private void printer() {
-        a.title("Impresora Bluetooth", "Vincula tu impresora térmica y ajusta cómo imprime.");
+    private void printerTab() {
+        // El logo y la opción de impresora se muestran siempre; lo demás depende del equipo.
         if (!BtPrinter.available()) {
-            a.card(a.body).addView(a.hint("Este equipo no tiene Bluetooth. Conecta una impresora por USB " +
-                    "o usa otro teléfono."));
-            return;
-        }
-        if (!a.hasBluetoothPermission()) {
+            a.card(a.body).addView(a.hint("Este equipo no tiene Bluetooth. Conecta una impresora por USB o usa otro teléfono."));
+        } else if (!a.hasBluetoothPermission()) {
             LinearLayout card = a.card(a.body);
             card.addView(a.text("Permiso necesario", 15, MainActivity.RED));
             card.addView(a.hint("Android necesita autorización para ver y usar la impresora Bluetooth."));
             a.button(card, "Permitir Bluetooth", MainActivity.PRIMARY, a::requestBluetoothPermission);
-            return;
-        }
-        if (!BtPrinter.enabled()) {
-            LinearLayout card = a.card(a.body);
-            card.addView(a.hint("El Bluetooth está apagado. Enciéndelo en los ajustes de Android y vuelve aquí."));
-            a.button(card, "Ya lo encendí", MainActivity.OUTLINE, a::render);
-        }
+        } else {
+            if (!BtPrinter.enabled()) {
+                LinearLayout card = a.card(a.body);
+                card.addView(a.hint("El Bluetooth está apagado. Enciéndelo en los ajustes de Android y vuelve aquí."));
+                a.button(card, "Ya lo encendí", MainActivity.OUTLINE, a::render);
+            }
 
         LinearLayout status = a.card(a.body);
         TextView title = a.text(a.printerConfigured() ? "Impresora activa" : "Sin impresora", 16,
@@ -1394,6 +1340,41 @@ public final class AdminScreens {
         enabled.setOnCheckedChangeListener((button, checked) ->
                 a.db.setSetting("printer_bt_enabled", checked ? "1" : "0"));
         options.addView(enabled);
+        }
+
+        // Tamaño del ticket
+        LinearLayout widthCard = a.card(a.body);
+        TextView widthTitle = a.text("Ancho del papel", 15, MainActivity.BROWN);
+        widthTitle.setTypeface(null, Typeface.BOLD);
+        widthCard.addView(widthTitle);
+        final Spinner width = a.spinner(widthCard, new String[]{"58 mm", "80 mm"},
+                "58".equals(a.db.setting("printer_width_mm", "80")) ? 0 : 1);
+        a.button(widthCard, "Guardar ancho", MainActivity.OUTLINE, () -> {
+            a.db.setSetting("printer_width_mm", width.getSelectedItemPosition() == 0 ? "58" : "80");
+            a.toast("Ancho guardado.");
+        });
+
+        // Logo del ticket
+        LinearLayout logoCard = a.card(a.body);
+        TextView logoTitle = a.text("Logo para los tickets", 16, MainActivity.BROWN);
+        logoTitle.setTypeface(null, Typeface.BOLD);
+        logoCard.addView(logoTitle);
+        logoCard.addView(a.hint(a.hasCustomLogo()
+                ? "Se imprime tu logo arriba del ticket."
+                : "Se imprime el logo de LONCHI. Si eliges un logo propio, se usará ese en su lugar."));
+        android.widget.ImageView preview = a.logoView(a.dp(76));
+        LinearLayout.LayoutParams previewParams = new LinearLayout.LayoutParams(-2, a.dp(76));
+        previewParams.topMargin = a.dp(8);
+        logoCard.addView(preview, previewParams);
+        LinearLayout logoActions = a.row();
+        a.inlineButton(logoActions, a.hasCustomLogo() ? "Cambiar mi logo" : "Elegir mi logo",
+                MainActivity.OUTLINE, 1, a::pickLogo);
+        if (a.hasCustomLogo()) {
+            a.inlineButton(logoActions, "Quitar mi logo", MainActivity.DANGER, 1, () ->
+                    a.confirm("Quitar logo", "¿Quitar tu logo? El ticket volverá a usar el logo de LONCHI.",
+                            a::removeLogo));
+        }
+        logoCard.addView(logoActions);
 
         a.body.addView(a.hint("Consejo: usa una impresora térmica de 58 mm u 80 mm compatible con ESC/POS. " +
                 "Las comandas y los cortes también se pueden imprimir desde sus pantallas."));
@@ -1482,8 +1463,8 @@ public final class AdminScreens {
     // Respaldos
     // ------------------------------------------------------------------
 
-    private void backups() {
-        a.title("Respaldos", "Guarda una copia y llévala a otro teléfono si hace falta.");
+    private void backupsTab() {
+        a.body.addView(a.hint("Guarda una copia y llévala a otro teléfono si hace falta."));
         a.button(a.body, "💾 Crear respaldo ahora", MainActivity.PRIMARY, () -> a.safe(() -> {
             try {
                 BackupService.Info info = BackupService.create(a.db, a, "manual");
@@ -1533,6 +1514,142 @@ public final class AdminScreens {
     }
 
     // ------------------------------------------------------------------
+    // Cuentas del software (apartado protegido con la clave maestra)
+    // ------------------------------------------------------------------
+
+    private void accountsTab() {
+        if (!a.accountsUnlocked) {
+            LinearLayout locked = a.card(a.body);
+            TextView title = a.text("Apartado protegido", 16, MainActivity.BROWN);
+            title.setTypeface(null, Typeface.BOLD);
+            locked.addView(title);
+            locked.addView(a.hint("Aquí se administran las cuentas del software. Escribe la clave maestra para entrar."));
+            a.button(locked, "Desbloquear", MainActivity.PRIMARY, () ->
+                    a.promptPin("Clave maestra", "Escribe la clave maestra", key -> {
+                        if (!Master.authorized(a.db, key)) {
+                            throw new IllegalArgumentException("La clave maestra no es correcta.");
+                        }
+                        a.accountsUnlocked = true;
+                        a.render();
+                    }));
+            return;
+        }
+
+        LinearLayout base = a.card(a.body);
+        TextView baseTitle = a.text("Cuenta predeterminada", 16, MainActivity.BROWN);
+        baseTitle.setTypeface(null, Typeface.BOLD);
+        base.addView(baseTitle);
+        base.addView(a.hint("Siempre está activa y no se puede borrar. Sirve para entrar y desbloquear el equipo cuando nadie más puede."));
+        String custom = Master.customUser(a.db);
+        base.addView(a.hint(custom.isEmpty()
+                ? "Usa el usuario predeterminado de fábrica."
+                : "Usuario predeterminado actual: " + custom));
+        a.button(base, "Cambiar usuario predeterminado", MainActivity.OUTLINE, () ->
+                a.promptPin("Clave maestra", "Escribe la clave maestra", key -> {
+                    if (!Master.authorized(a.db, key)) {
+                        throw new IllegalArgumentException("La clave maestra no es correcta.");
+                    }
+                    a.promptText("Usuario predeterminado", "Nuevo usuario (mínimo 3 caracteres)",
+                            Master.customUser(a.db), value -> {
+                                if (value == null || value.trim().isEmpty()) {
+                                    Master.setUsername(a.db, "");
+                                    a.toast("Volvió el usuario predeterminado de fábrica.");
+                                } else {
+                                    Master.setUsername(a.db, value);
+                                    a.toast("Usuario del software actualizado.");
+                                }
+                                a.render();
+                            });
+                }));
+        base.addView(a.hint("Si abres los datos en otro teléfono, la app pedirá esta cuenta antes de dejarte entrar."));
+
+        LinearLayout clients = a.card(a.body);
+        TextView clientsTitle = a.text("Cuentas para tus clientes", 16, MainActivity.BROWN);
+        clientsTitle.setTypeface(null, Typeface.BOLD);
+        clients.addView(clientsTitle);
+        clients.addView(a.hint("Cada cliente del software recibe su propio usuario y contraseña. Le sirven " +
+                "para entrar y desbloquear la app si cambia de equipo."));
+        a.button(clients, "＋ Crear cuenta", MainActivity.PRIMARY, this::newSoftwareAccountDialog);
+        List<LonchiDb.Row> accounts = Services.softwareAccounts(a.db);
+        if (accounts.isEmpty()) {
+            clients.addView(a.hint("Todavía no hay cuentas de clientes."));
+        }
+        for (LonchiDb.Row account : accounts) {
+            LinearLayout row = a.row();
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout info = a.column();
+            TextView nameText = a.text(account.s("username"), 15, MainActivity.BROWN);
+            nameText.setTypeface(null, Typeface.BOLD);
+            info.addView(nameText);
+            info.addView(a.hint("Creada " + a.dateText(account.s("created_at"))));
+            row.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
+            boolean active = account.b("active");
+            row.addView(a.badge(active ? "Activa" : "Revocada", active ? MainActivity.GREEN : MainActivity.RED));
+            clients.addView(row);
+            LinearLayout actions = a.row();
+            a.inlineButton(actions, active ? "Revocar" : "Reactivar", MainActivity.OUTLINE, 1, () -> {
+                try {
+                    Services.setSoftwareAccountActive(a.db, account.l("id"), !active);
+                    a.render();
+                } catch (Exception e) {
+                    a.showError(e);
+                }
+            });
+            a.inlineButton(actions, "Borrar", MainActivity.DANGER, 1, () ->
+                    a.confirm("Borrar cuenta", "¿Borrar la cuenta «" + account.s("username")
+                                    + "»? Ya no podrá entrar ni desbloquear la app.",
+                            () -> {
+                                try {
+                                    Services.deleteSoftwareAccount(a.db, account.l("id"));
+                                    a.render();
+                                } catch (Exception e) {
+                                    a.showError(e);
+                                }
+                            }));
+            clients.addView(actions);
+        }
+        a.button(a.body, "Bloquear apartado", MainActivity.OUTLINE, () -> {
+            a.accountsUnlocked = false;
+            a.render();
+        });
+    }
+
+    private void newSoftwareAccountDialog() {
+        LinearLayout box = a.column();
+        box.setPadding(a.dp(20), a.dp(4), a.dp(20), 0);
+        final EditText user = a.input(box, "Usuario (sin espacios)", "",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        final EditText pass = a.input(box, "Contraseña (mínimo 6 caracteres)", "",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        final EditText repeat = a.input(box, "Repite la contraseña", "",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        AlertDialog dialog = new AlertDialog.Builder(a)
+                .setTitle("Nueva cuenta de cliente")
+                .setMessage("El cliente usará este usuario y contraseña para entrar y para desbloquear la app en otro equipo.")
+                .setView(box)
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Crear", null)
+                .create();
+        dialog.setOnShowListener(v -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(vv -> {
+            try {
+                String username = user.getText().toString().trim();
+                String password = pass.getText().toString();
+                String repeated = repeat.getText().toString();
+                if (!password.equals(repeated)) {
+                    throw new IllegalArgumentException("Las contraseñas no coinciden. Escríbelas otra vez.");
+                }
+                Services.createSoftwareAccount(a.db, username, password);
+                a.toast("Cuenta creada. Entrega el usuario y la contraseña al cliente.");
+                dialog.dismiss();
+                a.render();
+            } catch (Exception e) {
+                a.showError(e);
+            }
+        }));
+        dialog.show();
+    }
+
+    // ------------------------------------------------------------------
     // Ayuda
     // ------------------------------------------------------------------
 
@@ -1555,8 +1672,10 @@ public final class AdminScreens {
                         "si el descuento está activo."},
                 {"Fiado", "Registra clientes y sus cargos. Los abonos reducen el saldo. El cliente no puede " +
                         "abonar más de lo que debe."},
-                {"Respaldos", "Crea un respaldo y compártelo. Puedes restaurarlo en este u otro teléfono. " +
-                        "Los datos nunca salen a internet por sí solos."}
+                {"Respaldos", "En Configuración → Respaldos. Crea un respaldo y compártelo. Puedes restaurarlo en este u otro teléfono. " +
+                        "Los datos nunca salen a internet por sí solos."},
+                {"Configuración", "En Configuración tienes pestañas: General (datos del negocio), Impresora " +
+                        "(vincular, ancho del papel, logo), Respaldos y Cuentas del software."}
         };
         for (String[] topic : topics) {
             LinearLayout card = a.card(a.body);

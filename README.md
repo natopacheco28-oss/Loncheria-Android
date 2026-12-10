@@ -7,13 +7,13 @@ Administrador de loncherías y puntos de venta **offline-first** para Android. E
 - **Interfaz 100 % en español**, con botones grandes y pantallas programáticas (sin XML de layouts).
 - **Copia de datos atada al equipo.** Si abres los datos en otro teléfono, la app pide la cuenta maestra antes de entrar.
 
-Versión actual: **1.1.0** (`Lonchi Móvil V1.1.0`).
+Versión actual: **1.2.0** (`Lonchi Móvil V1.2.0`).
 
 ## Funciones
 
 | Sección | Qué hace |
 | --- | --- |
-| **Vender** | Mostrador, para llevar, a domicilio y mesas. Carrito con cantidades, notas, agregar/quitar platillos y total en vivo. Al tocar un platillo con **presentaciones** (p. ej. «Coca-Cola 1 L») se elige cuál; si el platillo **pide guiso** se abre un buscador para marcar uno o varios (Asada, Pastor, Chicharrón…). |
+| **Vender** | Mostrador, para llevar, a domicilio y mesas. Carrito con cantidades, notas, agregar/quitar platillos y total en vivo. Al tocar un platillo con **presentaciones** (p. ej. «Coca-Cola 1 L») se elige cuál; si el platillo **pide guiso** se abre un buscador para marcar uno o varios (Asada, Pastor, Chicharrón…). En el mismo diálogo se elige cuántas unidades se agregan. |
 | **Cobro** | Efectivo con cambio calculado, tarjeta, transferencia, fiado y pago mixto (efectivo + tarjeta). Propina libre, 10 % o 15 %. En tarjeta y transferencia el **folio de la operación** es opcional y sale impreso en el ticket. |
 | **Mesas** | Abrir, mover, unir y separar cuentas. Estado libre/ocupada/por cobrar. |
 | **Guisos** | Catálogo de guisos con precio extra (o sin costo), activar/pausar/borrar, y marcado de los platillos que piden guiso (tacos, tortas, panuchos, salbutes…). Se administran desde la pestaña **Guisos**. |
@@ -25,15 +25,15 @@ Versión actual: **1.1.0** (`Lonchi Móvil V1.1.0`).
 | **Reportes** | Ventas, cobrado, propinas, gastos, utilidad aproximada, formas de pago, platillos más vendidos, ventas por día y fiado. Exportación CSV. |
 | **Fiado** | Clientes, cargos, abonos y saldo pendiente. Nunca permite abonar más de lo que se debe. |
 | **Empleados** | Roles Dueño / Cajero / Cocina, permisos por sección, PIN de 4 a 6 dígitos y baja lógica. |
-| **Configuraciones** | Nombre, dirección y teléfono del negocio, pie de ticket, ancho de impresora, propina sugerida e inventario automático. |
-| **Impresora Bluetooth** | Vincula una térmica ESC/POS de 58 u 80 mm, imprime prueba, ticket y comandas. |
-| **Logo del ticket** | Elige una imagen: se muestra al entrar a la app y se imprime en cada ticket. |
+| **Configuración** | Un solo lugar con pestañas: **General** (datos del negocio, propina, inventario), **Impresora** (vinculación Bluetooth, ancho del papel, logo), **Respaldos** y **Cuentas del software** (protegida con la clave maestra). |
+| **Cuentas del software** | En Configuración → Cuentas del software (pide la clave maestra). El vendedor del software puede crear usuarios y contraseñas para cada cliente que compra la app; cada cuenta puede entrar y desbloquear la app si cambia de equipo. Se pueden revocar o borrar. La cuenta predeterminada siempre funciona. |
+| **Logo del ticket** | Por defecto se imprime el logotipo de LONCHI. Si el cliente elige un logo propio en Configuración → Impresora, se usa ese; al quitarlo, vuelve el de LONCHI. |
 | **Respaldos** | Copia comprimida de la base de datos, restauración verificada y copia de seguridad previa a restaurar. |
 
 ## Acceso y seguridad
 
 - **Recordar usuarios:** la pantalla de entrada guarda en este teléfono los últimos usuarios y puede mantener la sesión abierta si lo activas («Mantener la sesión abierta»). También puedes entrar con un toque desde los accesos recientes.
-- **Cuenta maestra:** existe una cuenta de recuperación del software que no aparece en la lista de empleados ni en los reportes. La clave se pide para dos cosas: desbloquear la app si los datos se abren en otro equipo y autorizar el cambio del usuario del software en Configuraciones → «Cuenta del software».
+- **Cuenta maestra:** existe una cuenta de recuperación del software que no aparece en la lista de empleados ni en los reportes. La clave se pide para dos cosas: desbloquear la app si los datos se abren en otro equipo y autorizar los cambios en **Configuración → Cuentas del software** (crear, revocar o borrar cuentas de clientes, o cambiar el usuario predeterminado).
 - **Cambio de equipo:** la base de datos guarda la huella del teléfono. Si el archivo se abre en otro equipo, la app no arranca y exige la cuenta maestra.
 - **PIN de empleados:** PBKDF2-HMAC-SHA256 con 120 000 iteraciones y sal aleatoria. Nunca se guarda el PIN en claro.
 - **Empleados:** Dueño (todo), Cajero (vender, mesas, caja, fiado, gastos, reportes) y Cocina (solo el catálogo de guisos).

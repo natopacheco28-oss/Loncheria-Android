@@ -79,6 +79,8 @@ public final class MainActivity extends Activity {
     public String saleCustomer = "";
     public String saleAddress = "";
     public String salePhone = "";
+    public String settingsTab = "general";
+    public boolean accountsUnlocked = false;
     public long payTip = 0;
     public Long payCustomerId = null;
     public String loginUser = "";
@@ -147,10 +149,10 @@ public final class MainActivity extends Activity {
             if (row != null && row.b("active")) return Services.sessionFrom(row);
         }
         if (preferences.getBoolean("session.master", false) && Master.matchesUsername(db, user)) {
-            return Master.session(db);
+            return Master.session(db, user);
         }
         if (preferences.getBoolean("session.master", false) && user.isEmpty()) {
-            return Master.session(db);
+            return Master.session(db, "");
         }
         return null;
     }
@@ -392,7 +394,7 @@ public final class MainActivity extends Activity {
             case "expenses": return "expenses";
             case "reports": return "reports";
             case "staff": case "staffForm": return "staff";
-            case "settings": case "backups": case "printer": return "backups";
+            case "settings": return "backups";
             case "credit": case "customer": return "credit";
             default: return null;
         }
@@ -421,7 +423,7 @@ public final class MainActivity extends Activity {
             case "credit": go("more"); break;
             case "customer": go("credit"); break;
             case "menu": case "inventory": case "expenses": case "reports":
-            case "staff": case "settings": case "backups": case "help": case "printer": go("more"); break;
+            case "staff": case "settings": case "help": go("more"); break;
             case "productForm": case "recipe": go("menu"); break;
             case "inventoryItem": go("inventory"); break;
             case "staffForm": go("staff"); break;
@@ -564,7 +566,7 @@ public final class MainActivity extends Activity {
                 return;
             }
             Master.bindDevice(db, this);
-            session = Master.session(db);
+            session = Master.session(db, u);
             loginPin = "";
             recordLogin(session, true);
             toast("Equipo vinculado. Ya puedes usar LONCHI.");
@@ -1098,24 +1100,32 @@ public final class MainActivity extends Activity {
         scroll.addView(view);
         box.addView(scroll, new LinearLayout.LayoutParams(-1, dp(300)));
 
+        final AlertDialog[] dialogHolder = new AlertDialog[1];
         LinearLayout actions = row();
         if (printerConfigured()) {
-            inlineButton(actions, "🖨 Imprimir", PRIMARY, 1, () -> printText(text, title));
+            inlineButton(actions, "🖨 Imprimir", PRIMARY, 1, () -> {
+                printText(text, title);
+                if (dialogHolder[0] != null) dialogHolder[0].dismiss();
+            });
         }
         inlineButton(actions, "Guardar", OUTLINE, 1, () -> {
             File file = writeTextFile("tickets", title.replaceAll("[^A-Za-z0-9_-]", "-") + "-" +
                     stamp() + ".txt", text);
             toast("Guardado en " + file.getName());
+            if (dialogHolder[0] != null) dialogHolder[0].dismiss();
         });
         inlineButton(actions, "Compartir", OUTLINE, 1, () -> {
             File file = writeTextFile("tickets", title.replaceAll("[^A-Za-z0-9_-]", "-") + "-" +
                     stamp() + ".txt", text);
             shareFile(file, "text/plain", "Compartir ticket");
+            if (dialogHolder[0] != null) dialogHolder[0].dismiss();
         });
         box.addView(actions);
 
-        new AlertDialog.Builder(this).setTitle(title).setView(box)
-                .setNegativeButton("Cerrar", null).show();
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(title).setView(box)
+                .setNegativeButton("Cerrar", null).create();
+        dialogHolder[0] = dialog;
+        dialog.show();
     }
 
     // ------------------------------------------------------------------
@@ -1126,14 +1136,27 @@ public final class MainActivity extends Activity {
         return new File(getFilesDir(), "logo.png");
     }
 
-    public boolean hasLogo() {
+    /** Hay un logo propio configurado por el cliente (si no, se usa el de LONCHI). */
+    public boolean hasCustomLogo() {
         return logoFile().isFile();
     }
 
+    public boolean hasLogo() {
+        // Siempre hay un logo: el del cliente o, por defecto, el de LONCHI.
+        return true;
+    }
+
     public Bitmap logoBitmap() {
-        if (!hasLogo()) return null;
+        if (hasCustomLogo()) {
+            try {
+                Bitmap custom = BitmapFactory.decodeFile(logoFile().getAbsolutePath());
+                if (custom != null) return custom;
+            } catch (Exception ignored) {
+                // Si el logo del cliente está dañado, se usa el de LONCHI.
+            }
+        }
         try {
-            return BitmapFactory.decodeFile(logoFile().getAbsolutePath());
+            return BitmapFactory.decodeResource(getResources(), R.drawable.logo_lonchi);
         } catch (Exception e) {
             return null;
         }
@@ -1203,7 +1226,7 @@ public final class MainActivity extends Activity {
     public void removeLogo() {
         File file = logoFile();
         if (file.exists()) file.delete();
-        toast("Logo eliminado.");
+        toast("Se quitó el logo propio; se usará el logo de LONCHI.");
         render();
     }
 

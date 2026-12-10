@@ -14,7 +14,7 @@ import java.util.List;
 /** Esquema y consultas de LONCHI para Android. Todo el dinero se guarda en centavos. */
 public final class LonchiDb extends SQLiteOpenHelper {
     public static final String NAME = "lonchi.db";
-    public static final int VERSION = 2;
+    public static final int VERSION = 3;
 
     private final Context context;
 
@@ -163,8 +163,19 @@ public final class LonchiDb extends SQLiteOpenHelper {
         exec(db, "CREATE INDEX idx_inventory_movements ON inventory_movements(item_id, created_at)");
 
         createV2(db);
+        createV3(db);
         seed(db);
         seedV2(db);
+    }
+
+    /** Cuentas del software que el dueño vende: acceso maestro por cliente. */
+    private void createV3(SQLiteDatabase db) {
+        exec(db, "CREATE TABLE IF NOT EXISTS software_accounts(" +
+                "id INTEGER PRIMARY KEY AUTOINCREMENT," +
+                "username TEXT NOT NULL UNIQUE COLLATE NOCASE," +
+                "password_hash TEXT NOT NULL, password_salt TEXT NOT NULL," +
+                "active INTEGER NOT NULL DEFAULT 1," +
+                "created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')))");
     }
 
     /** Tablas nuevas de la versión 2: guisos, presentaciones y opciones por platillo. */
@@ -301,6 +312,9 @@ public final class LonchiDb extends SQLiteOpenHelper {
         if (oldVersion < 2) {
             createV2(db);
             seedV2(db);
+        }
+        if (oldVersion < 3) {
+            createV3(db);
         }
     }
 
@@ -1156,6 +1170,40 @@ public final class LonchiDb extends SQLiteOpenHelper {
 
     public long countStaffWithUsername(String username) {
         return scalar("SELECT COUNT(*) FROM staff WHERE username=? COLLATE NOCASE", username);
+    }
+
+    // ------------------------------------------------------------------
+    // Cuentas del software (clientes del desarrollador)
+    // ------------------------------------------------------------------
+
+    public List<Row> softwareAccounts() {
+        return rows("SELECT id, username, active, created_at FROM software_accounts ORDER BY created_at DESC, id DESC");
+    }
+
+    public Row softwareAccount(long id) {
+        return row("SELECT id, username, active, created_at FROM software_accounts WHERE id=?", id);
+    }
+
+    public Row softwareAccountByUsername(String username) {
+        return row("SELECT * FROM software_accounts WHERE username=? COLLATE NOCASE", username);
+    }
+
+    public long createSoftwareAccount(String username, String passwordHash, String passwordSalt) {
+        ContentValues v = new ContentValues();
+        v.put("username", username);
+        v.put("password_hash", passwordHash);
+        v.put("password_salt", passwordSalt);
+        return insert("software_accounts", v);
+    }
+
+    public void setSoftwareAccountActive(long id, boolean active) {
+        ContentValues v = new ContentValues();
+        v.put("active", active ? 1 : 0);
+        update("software_accounts", v, "id=?", id);
+    }
+
+    public void deleteSoftwareAccount(long id) {
+        exec("DELETE FROM software_accounts WHERE id=?", id);
     }
 
     // ------------------------------------------------------------------

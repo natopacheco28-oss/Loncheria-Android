@@ -14,8 +14,13 @@ import java.util.Locale;
 public final class Master {
     private Master() {}
 
-    /** Usuario de fábrica (no se muestra en ninguna pantalla). */
+    /** Usuario predeterminado de fábrica (no se muestra en ninguna pantalla). */
     private static final String DEFAULT_USER = "nato";
+
+    /** ¿Es el usuario predeterminado de fábrica? */
+    public static boolean isDefaultUsername(String username) {
+        return DEFAULT_USER.equals(cleanUsername(username));
+    }
 
     /** Clave de fábrica, ofuscada byte a byte para que no quede como texto plano. */
     private static final byte[] SEALED_PIN = {0x3B, 0x38, 0x3A, 0x32};
@@ -51,12 +56,21 @@ public final class Master {
         String clean = cleanUsername(username);
         if (clean.isEmpty()) return false;
         if (DEFAULT_USER.equals(clean)) return true;
-        return clean.equals(customUser(db));
+        if (clean.equals(customUser(db))) return true;
+        LonchiDb.Row account = db.softwareAccountByUsername(clean);
+        return account != null && account.b("active");
     }
 
-    /** Verifica usuario y clave maestra. */
+    /** Verifica usuario y clave maestra, o las credenciales de una cuenta de cliente. */
     public static boolean verify(LonchiDb db, String username, String pin) {
-        return matchesUsername(db, username) && checkPin(pin);
+        String clean = cleanUsername(username);
+        if (clean.isEmpty() || pin == null) return false;
+        if (DEFAULT_USER.equals(clean) || (!customUser(db).isEmpty() && customUser(db).equals(clean))) {
+            return checkPin(pin);
+        }
+        LonchiDb.Row account = db.softwareAccountByUsername(clean);
+        return account != null && account.b("active")
+                && Auth.checkPin(pin.trim(), account.s("password_hash"), account.s("password_salt"));
     }
 
     /** Autoriza un cambio de usuario del software con la clave maestra. */
@@ -74,16 +88,28 @@ public final class Master {
         if (db.countStaffWithUsername(clean) > 0) {
             throw new IllegalArgumentException("Ese usuario ya lo usa un empleado. Elige otro.");
         }
+        if (db.softwareAccountByUsername(clean) != null) {
+            throw new IllegalArgumentException("Ese usuario ya lo usa una cuenta del software. Elige otro.");
+        }
         db.setSetting("master_user", clean);
     }
 
     /** Sesión virtual con todos los permisos, sin crear un empleado visible. */
     public static Services.Session session(LonchiDb db) {
+        return session(db, null);
+    }
+
+    /** Sesión virtual; el nombre indica si entró con la cuenta de fábrica o con la de un cliente. */
+    public static Services.Session session(LonchiDb db, String username) {
         Services.Session session = new Services.Session();
         session.id = SESSION_ID;
-        session.name = SESSION_NAME;
+        String clean = cleanUsername(username);
+        String custom = customUser(db);
+        boolean factory = clean.isEmpty() || isDefaultUsername(clean)
+                || (!custom.isEmpty() && custom.equals(clean));
+        session.name = factory ? SESSION_NAME : "Cuenta del software";
         session.role = "dueno";
-        session.username = customUser(db);
+        session.username = clean.isEmpty() ? custom : clean;
         return session;
     }
 

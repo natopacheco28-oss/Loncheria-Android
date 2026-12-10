@@ -465,6 +465,50 @@ public final class Services {
     }
 
     // ------------------------------------------------------------------
+    // Cuentas del software (clientes del desarrollador)
+    // ------------------------------------------------------------------
+
+    public static List<LonchiDb.Row> softwareAccounts(LonchiDb db) {
+        return db.softwareAccounts();
+    }
+
+    public static long createSoftwareAccount(LonchiDb db, String username, String password) {
+        String clean = Auth.validateUsername(username);
+        if (Master.isDefaultUsername(clean)) {
+            throw new IllegalArgumentException("Ese usuario está reservado. Elige otro.");
+        }
+        if (!Master.customUser(db).isEmpty() && Master.customUser(db).equals(clean)) {
+            throw new IllegalArgumentException("Ese usuario ya lo usa la cuenta predeterminada. Elige otro.");
+        }
+        if (db.staffByUsername(clean) != null) {
+            throw new IllegalArgumentException("Ese usuario ya lo usa un empleado. Elige otro.");
+        }
+        if (db.softwareAccountByUsername(clean) != null) {
+            throw new IllegalArgumentException("Ya existe una cuenta con ese usuario.");
+        }
+        String pass = password == null ? "" : password.trim();
+        if (pass.length() < 6) {
+            throw new IllegalArgumentException("La contraseña debe tener al menos 6 caracteres.");
+        }
+        String[] hash = Auth.hashPin(pass, null);
+        return db.createSoftwareAccount(clean, hash[0], hash[1]);
+    }
+
+    public static void setSoftwareAccountActive(LonchiDb db, long accountId, boolean active) {
+        if (db.softwareAccount(accountId) == null) {
+            throw new IllegalArgumentException("Esa cuenta ya no existe.");
+        }
+        db.setSoftwareAccountActive(accountId, active);
+    }
+
+    public static void deleteSoftwareAccount(LonchiDb db, long accountId) {
+        if (db.softwareAccount(accountId) == null) {
+            throw new IllegalArgumentException("Esa cuenta ya no existe.");
+        }
+        db.deleteSoftwareAccount(accountId);
+    }
+
+    // ------------------------------------------------------------------
     // Catálogo
     // ------------------------------------------------------------------
 
@@ -595,7 +639,7 @@ public final class Services {
         if (row != null && Auth.checkPin(pin.trim(), row.s("pin_hash"), row.s("pin_salt"))) {
             return sessionFrom(row);
         }
-        if (Master.verify(db, username, pin)) return Master.session(db);
+        if (Master.verify(db, username, pin)) return Master.session(db, username);
         return null;
     }
 

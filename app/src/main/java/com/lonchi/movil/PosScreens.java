@@ -13,6 +13,7 @@ import android.widget.GridLayout;
 import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Spinner;
 import android.widget.TextView;
 
 import java.util.ArrayList;
@@ -192,33 +193,78 @@ public final class PosScreens {
         for (LonchiDb.Row variant : a.db.variants(productId)) {
             if (variant.b("active")) variants.add(variant);
         }
+        final int[] quantity = {1};
         if (!variants.isEmpty()) {
-            final String[] labels = new String[variants.size()];
-            final List<LonchiDb.Row> choices = variants;
-            for (int i = 0; i < choices.size(); i++) {
-                labels[i] = choices.get(i).s("name") + " · " + Money.fmt(choices.get(i).l("price_cents"));
-            }
-            a.choose("Presentación de «" + product.s("name") + "»", labels, index -> {
-                LonchiDb.Row chosen = choices.get(index);
-                continueAdd(product, productId, new String[]{"variante", chosen.s("name"),
-                        String.valueOf(chosen.l("price_cents"))});
-            });
+            showVariantPicker(product, productId, variants, quantity);
             return;
         }
-        continueAdd(product, productId, null);
+        continueAdd(product, productId, null, quantity);
     }
 
-    private void continueAdd(LonchiDb.Row product, long productId, String[] variantOption) {
+    private void continueAdd(LonchiDb.Row product, long productId, String[] variantOption, int[] quantity) {
         if (!product.b("needs_guiso")) {
-            finishAdd(productId, mergeOptions(variantOption, null));
+            finishAdd(productId, mergeOptions(variantOption, null), quantity[0]);
             return;
         }
         List<LonchiDb.Row> guisos = a.db.guisos(true);
         if (guisos.isEmpty()) {
-            finishAdd(productId, mergeOptions(variantOption, null));
+            finishAdd(productId, mergeOptions(variantOption, null), quantity[0]);
             return;
         }
-        showGuisoPicker(product, productId, variantOption, guisos);
+        showGuisoPicker(product, productId, variantOption, guisos, quantity);
+    }
+
+    /** Diálogo con lista de presentaciones contratadas para el platillo. */
+    private void showVariantPicker(LonchiDb.Row product, long productId, List<LonchiDb.Row> variants, int[] quantity) {
+        String[] labels = new String[variants.size()];
+        for (int i = 0; i < variants.size(); i++) {
+            labels[i] = variants.get(i).s("name") + " · " + Money.fmt(variants.get(i).l("price_cents"));
+        }
+        LinearLayout box = a.column();
+        box.setPadding(a.dp(4), a.dp(4), a.dp(4), 0);
+        final Spinner spinner = a.spinner(box, labels, 0);
+        LinearLayout.LayoutParams qtyParams = new LinearLayout.LayoutParams(-1, -2);
+        qtyParams.topMargin = a.dp(10);
+        box.addView(quantityRow(quantity), qtyParams);
+        new AlertDialog.Builder(a)
+                .setTitle("Presentación de «" + product.s("name") + "»")
+                .setView(box)
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Agregar", (dialog, which) -> {
+                    LonchiDb.Row chosen = variants.get(spinner.getSelectedItemPosition());
+                    continueAdd(product, productId, new String[]{"variante", chosen.s("name"),
+                            String.valueOf(chosen.l("price_cents"))}, quantity);
+                })
+                .show();
+    }
+
+    /** Fila «−  cantidad  +» para elegir cuántas unidades se agregan. */
+    private LinearLayout quantityRow(int[] quantity) {
+        LinearLayout row = a.row();
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView label = a.text("Cantidad", 13, MainActivity.BROWN);
+        row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+        Button minus = a.makeButton("−", MainActivity.OUTLINE);
+        final TextView count = a.text(String.valueOf(quantity[0]), 17, MainActivity.BROWN);
+        count.setTypeface(null, Typeface.BOLD);
+        count.setGravity(Gravity.CENTER);
+        Button plus = a.makeButton("+", MainActivity.OUTLINE);
+        minus.setOnClickListener(v -> {
+            if (quantity[0] > 1) {
+                quantity[0]--;
+                count.setText(String.valueOf(quantity[0]));
+            }
+        });
+        plus.setOnClickListener(v -> {
+            if (quantity[0] < 99) {
+                quantity[0]++;
+                count.setText(String.valueOf(quantity[0]));
+            }
+        });
+        row.addView(minus, new LinearLayout.LayoutParams(a.dp(46), -2));
+        row.addView(count, new LinearLayout.LayoutParams(a.dp(48), -2));
+        row.addView(plus, new LinearLayout.LayoutParams(a.dp(46), -2));
+        return row;
     }
 
     private List<String[]> mergeOptions(String[] variantOption, List<String[]> guisoOptions) {
@@ -230,7 +276,7 @@ public final class PosScreens {
 
     /** Diálogo con buscador para elegir los guisos del platillo; se pueden elegir varios. */
     private void showGuisoPicker(LonchiDb.Row product, long productId, String[] variantOption,
-                                 List<LonchiDb.Row> guisos) {
+                                 List<LonchiDb.Row> guisos, int[] quantity) {
         LinearLayout box = a.column();
         box.setPadding(a.dp(4), a.dp(4), a.dp(4), 0);
         final EditText search = a.bareInput("Buscar guiso…", "", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
@@ -239,9 +285,12 @@ public final class PosScreens {
         ScrollView scroll = new ScrollView(a);
         LinearLayout list = a.column();
         scroll.addView(list);
-        LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(-1, a.dp(240));
+        LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(-1, a.dp(220));
         scrollParams.topMargin = a.dp(8);
         box.addView(scroll, scrollParams);
+        LinearLayout.LayoutParams qtyParams = new LinearLayout.LayoutParams(-1, -2);
+        qtyParams.topMargin = a.dp(10);
+        box.addView(quantityRow(quantity), qtyParams);
 
         final Map<Long, Boolean> checked = new LinkedHashMap<>();
         final Map<Long, LonchiDb.Row> byId = new LinkedHashMap<>();
@@ -292,15 +341,15 @@ public final class PosScreens {
                 guisoOptions.add(new String[]{"guiso", guiso.s("name"), String.valueOf(guiso.l("price_cents"))});
             }
             dialog.dismiss();
-            finishAdd(productId, mergeOptions(variantOption, guisoOptions));
+            finishAdd(productId, mergeOptions(variantOption, guisoOptions), quantity[0]);
         }));
         dialog.show();
     }
 
-    private void finishAdd(long productId, List<String[]> options) {
+    private void finishAdd(long productId, List<String[]> options, int quantity) {
         try {
-            Services.addProduct(a.db, a.orderId, productId, 1, "", options);
-            a.toast("Agregado a la cuenta");
+            Services.addProduct(a.db, a.orderId, productId, quantity, "", options);
+            a.toast(quantity > 1 ? quantity + " platillos agregados" : "Agregado a la cuenta");
             a.render();
         } catch (Exception e) {
             a.showError(e);
